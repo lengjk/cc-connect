@@ -796,7 +796,7 @@ func TestExtractRichText(t *testing.T) {
 					map[string]interface{}{"text": "done"},
 				},
 			},
-			want:         "See image: done",
+			want:         "See image: [图]done",
 			wantPictures: []richTextImageDownload{{DownloadCode: "v1-code", FallbackCode: "legacy-code"}},
 		},
 		{
@@ -818,6 +818,24 @@ func TestExtractRichText(t *testing.T) {
 				t.Errorf("extractRichText() picture codes = %v, want %v", pictures, tt.wantPictures)
 			}
 		})
+	}
+}
+
+func TestExtractRichText_ImagePositionPlaceholder(t *testing.T) {
+	content := map[string]interface{}{"richText": []interface{}{
+		map[string]interface{}{"text": "第一行\n"},
+		map[string]interface{}{"downloadCode": "dc-1"},
+		map[string]interface{}{"text": "\n第三行"},
+	}}
+	text, pics := extractRichText(content)
+	if len(pics) != 1 {
+		t.Fatalf("pics = %d, want 1", len(pics))
+	}
+	if !strings.Contains(text, "[图]") {
+		t.Errorf("missing image placeholder in %q", text)
+	}
+	if !strings.Contains(text, "第一行") || !strings.Contains(text, "第三行") {
+		t.Errorf("text lost: %q", text)
 	}
 }
 
@@ -1175,7 +1193,7 @@ func TestOnRawMessage_RichTextForwardsInlineImage(t *testing.T) {
 
 	select {
 	case msg := <-captured:
-		if msg.Content != "Please inspect this screenshot" {
+		if msg.Content != "Please inspect [图]this screenshot" {
 			t.Fatalf("Content = %q, want rich text", msg.Content)
 		}
 		if len(msg.Images) != 1 {

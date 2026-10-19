@@ -419,8 +419,10 @@ type richTextImageDownload struct {
 }
 
 // extractRichText extracts plain text and embedded image download codes from a
-// DingTalk richText content payload. New callbacks use downloadCode with the
-// v1.0 API; pictureDownloadCode is retained as a legacy fallback.
+// DingTalk richText content payload. Each image's position is preserved in the
+// returned text as an unnumbered "[图]" placeholder. New callbacks use
+// downloadCode with the v1.0 API; pictureDownloadCode is retained as a legacy
+// fallback.
 // The expected structure is: {"richText": [{"text": "..."}, {"text": "...", "attrs": {...}}, ...]}
 func extractRichText(content interface{}) (string, []richTextImageDownload) {
 	m, ok := content.(map[string]interface{})
@@ -451,6 +453,7 @@ func extractRichText(content interface{}) (string, []richTextImageDownload) {
 			fallbackCode = ""
 		}
 		if downloadCode != "" {
+			b.WriteString("[图]")
 			pictureDownloads = append(pictureDownloads, richTextImageDownload{
 				DownloadCode: downloadCode,
 				FallbackCode: fallbackCode,
