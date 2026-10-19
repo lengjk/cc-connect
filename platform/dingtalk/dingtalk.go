@@ -1510,7 +1510,10 @@ func (p *Platform) formatReplyContent(richText *richTextContent, fallback string
 		return content
 	}
 
-	quotedText := p.extractQuotedMessageText(richText.RepliedMsg)
+	quotedText, placeholder := p.extractQuotedMessageText(richText.RepliedMsg)
+	if quotedText == "" {
+		quotedText = placeholder
+	}
 	if quotedText == "" {
 		return content
 	}
@@ -1539,19 +1542,40 @@ func (p *Platform) formatQuotedLine(msg *repliedMessage, quotedText string) stri
 	return fmt.Sprintf("%s: \"%s\"", prefix, quotedText)
 }
 
-func (p *Platform) extractQuotedMessageText(msg *repliedMessage) string {
+func (p *Platform) quotedPlaceholder(msg *repliedMessage) string {
 	if msg == nil {
 		return ""
 	}
+	switch msg.MsgType {
+	case "picture", "image":
+		return "[图]"
+	case "file":
+		return "[文件]"
+	case "audio":
+		return "[语音]"
+	case "video":
+		return "[视频]"
+	case "location":
+		return "[位置]"
+	default:
+		if msg.MsgType == "" {
+			return "[未知]"
+		}
+		return "[" + msg.MsgType + "]"
+	}
+}
 
+func (p *Platform) extractQuotedMessageText(msg *repliedMessage) (text string, placeholder string) {
+	if msg == nil {
+		return "", ""
+	}
 	switch msg.MsgType {
 	case "text":
-		return p.extractQuotedTextMessageText(msg.Content)
+		return p.extractQuotedTextMessageText(msg.Content), ""
 	case "interactiveCard":
-		return p.extractInteractiveCardQuotedText(msg.Content)
+		return p.extractInteractiveCardQuotedText(msg.Content), ""
 	default:
-		slog.Debug("dingtalk: quoted message type not supported", "type", msg.MsgType)
-		return ""
+		return "", p.quotedPlaceholder(msg)
 	}
 }
 

@@ -371,8 +371,9 @@ func TestFormatReplyContent_NonTextMsgType(t *testing.T) {
 		},
 	}
 	result := p.formatReplyContent(richText, "fallback")
-	if result != "user reply" {
-		t.Errorf("formatReplyContent() = %q, want %q", result, "user reply")
+	want := "引用: \"[图]\"\n\nuser reply"
+	if result != want {
+		t.Errorf("formatReplyContent() = %q, want %q", result, want)
 	}
 }
 
@@ -674,6 +675,24 @@ func TestFormatQuotedLine_EmptyTextKeepsLine(t *testing.T) {
 	}
 	if !strings.Contains(got, "type=picture") {
 		t.Errorf("missing type in %q", got)
+	}
+}
+
+func TestQuotedPlaceholder_Types(t *testing.T) {
+	p := &Platform{}
+	cases := map[string]string{
+		"picture": "[图]",
+		"image":   "[图]",
+		"file":    "[文件]",
+		"audio":   "[语音]",
+		"video":   "[视频]",
+		"weird":   "[weird]",
+	}
+	for msgType, want := range cases {
+		got := p.quotedPlaceholder(&repliedMessage{MsgType: msgType})
+		if got != want {
+			t.Errorf("%s: got %q, want %q", msgType, got, want)
+		}
 	}
 }
 
