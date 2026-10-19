@@ -306,6 +306,7 @@ func (p *Platform) onMessage(data *chatbot.BotCallbackDataModel, richText *richT
 	if data.Msgtype == "richText" {
 		text, pictureDownloads := extractRichText(data.Content)
 		images := make([]core.ImageAttachment, 0, len(pictureDownloads))
+		bodyImageResults := make([]bool, 0, len(pictureDownloads))
 		for _, picture := range pictureDownloads {
 			img, err := p.downloadImage(picture.DownloadCode, callbackRobotCode)
 			if err != nil && picture.FallbackCode != "" {
@@ -314,9 +315,11 @@ func (p *Platform) onMessage(data *chatbot.BotCallbackDataModel, richText *richT
 			}
 			if err != nil {
 				slog.Error("dingtalk: failed to download richText image", "error", err, "msg_id", data.MsgId)
+				bodyImageResults = append(bodyImageResults, false)
 				continue
 			}
 			images = append(images, img)
+			bodyImageResults = append(bodyImageResults, true)
 		}
 		if text == "" && len(images) == 0 && !isQuotedReply(richText) {
 			slog.Debug("dingtalk: richText message with no extractable content", "msg_id", data.MsgId)
@@ -325,14 +328,14 @@ func (p *Platform) onMessage(data *chatbot.BotCallbackDataModel, richText *richT
 		// Recover quote/reply info for richText messages (same as text path below).
 		// The SDK's BotCallbackDataTextModel only has Content; we parse the raw
 		// "text" object via richTextContent to recover isReplyMsg / repliedMsg.
-		bodyCounts := map[string]int{}
-		if len(images) > 0 {
-			bodyCounts["图"] = len(images)
+		bodyOccurrences := attachmentOccurrences{}
+		if len(bodyImageResults) > 0 {
+			bodyOccurrences["图"] = bodyImageResults
 		}
 		if isQuotedReply(richText) {
 			slog.Debug("dingtalk: reply message detected in richText", "msgType", richText.RepliedMsg.MsgType)
 		}
-		quoted := p.buildQuotedReply(richText, text, callbackRobotCode, bodyCounts)
+		quoted := p.buildQuotedReply(richText, text, callbackRobotCode, bodyOccurrences)
 		// Quoted attachments come first: the quote line precedes the body, so
 		// the attachment order must match the left-to-right placeholder order.
 		allImages := make([]core.ImageAttachment, 0, len(quoted.Images)+len(images))
@@ -1594,6 +1597,11 @@ func (p *Platform) formatReplyContent(richText *richTextContent, fallback string
 		quotedText = placeholder
 	}
 	if quotedText == "" {
+		// Spec: whenever repliedMsg exists, emit a quote line even if the
+		// payload has no extractable text.
+		quotedText = p.quotedPlaceholder(richText.RepliedMsg)
+	}
+	if quotedText == "" {
 		return content
 	}
 
@@ -1613,22 +1621,28 @@ func isQuotedReply(richText *richTextContent) bool {
 
 // quotedResult is the assembled quoted message: text (quote line + body +
 // optional attachment note, still with unnumbered placeholders), quote-side
-// attachments, and the per-kind counts of attachments that were actually
-// mounted.
+// attachments, and the per-kind placeholder occurrences. Each occurrence is
+// true when the corresponding attachment was mounted successfully; failed
+// downloads still consume a placeholder number so the note stays aligned with
+// the body text.
 type quotedResult struct {
-	Text     string
-	Images   []core.ImageAttachment
-	Files    []core.FileAttachment
-	Audio    *core.AudioAttachment
-	Location *core.LocationAttachment
-	Counts   map[string]int
+	Text        string
+	Images      []core.ImageAttachment
+	Files       []core.FileAttachment
+	Audio       *core.AudioAttachment
+	Location    *core.LocationAttachment
+	Occurrences attachmentOccurrences
 }
+
+// attachmentOccurrences records, per placeholder kind, whether each
+// placeholder (in left-to-right order) produced a mounted attachment.
+type attachmentOccurrences map[string][]bool
 
 // buildQuotedReply prepends the quoted line to bodyText, collects quoted
 // attachments and appends an attachment note when anything was mounted.
-// bodyCounts describes attachments already mounted by the caller (e.g. inline
-// richText images) so the note only mentions attachments that really exist.
-func (p *Platform) buildQuotedReply(richText *richTextContent, bodyText, robotCode string, bodyCounts map[string]int) quotedResult {
+// bodyOccurrences describes placeholders already present in bodyText (e.g.
+// inline richText images) so numbering in the note matches the final text.
+func (p *Platform) buildQuotedReply(richText *richTextContent, bodyText, robotCode string, bodyOccurrences attachmentOccurrences) quotedResult {
 	result := quotedResult{Text: bodyText}
 	if !isQuotedReply(richText) {
 		return result
@@ -1637,6 +1651,9 @@ func (p *Platform) buildQuotedReply(richText *richTextContent, bodyText, robotCo
 	msg := richText.RepliedMsg
 	quoted := p.collectQuotedContent(msg, robotCode)
 	if quoted.Text == "" {
+		quoted.Text = p.quotedPlaceholder(msg)
+	}
+	if quoted.Text == "" {
 		return result
 	}
 
@@ -1644,7 +1661,7 @@ func (p *Platform) buildQuotedReply(richText *richTextContent, bodyText, robotCo
 	if bodyText != "" {
 		parts = append(parts, bodyText)
 	}
-	if note := buildAttachmentNote(quoted.Counts, bodyCounts); note != "" {
+	if note := buildAttachmentNoteOccurrences(quoted.Occurrences, bodyOccurrences); note != "" {
 		parts = append(parts, note)
 	}
 	quoted.Text = strings.Join(parts, "\n\n")
@@ -1654,7 +1671,7 @@ func (p *Platform) buildQuotedReply(richText *richTextContent, bodyText, robotCo
 // collectQuotedContent resolves the display text and attachments for a quoted
 // message. Download failures are logged and degrade to the placeholder text.
 func (p *Platform) collectQuotedContent(msg *repliedMessage, robotCode string) quotedResult {
-	result := quotedResult{Counts: map[string]int{}}
+	result := quotedResult{Occurrences: attachmentOccurrences{}}
 	if msg == nil {
 		return result
 	}
@@ -1666,15 +1683,15 @@ func (p *Platform) collectQuotedContent(msg *repliedMessage, robotCode string) q
 		result.Text = p.extractInteractiveCardQuotedText(msg.Content)
 	case "picture", "image":
 		result.Text = "[图]"
+		mounted := false
 		img, err := p.downloadQuotedImage(msg, robotCode)
 		if err != nil {
 			slog.Warn("dingtalk: failed to download quoted image", "error", err)
-			break
-		}
-		if img != nil {
+		} else if img != nil {
 			result.Images = append(result.Images, *img)
-			result.Counts["图"]++
+			mounted = true
 		}
+		result.Occurrences["图"] = append(result.Occurrences["图"], mounted)
 	case "file":
 		result.Text = "[文件]"
 		var payload struct {
@@ -1685,34 +1702,40 @@ func (p *Platform) collectQuotedContent(msg *repliedMessage, robotCode string) q
 				result.Text += " " + name
 			}
 		}
+		mounted := false
 		file, err := p.downloadQuotedFile(msg)
 		if err != nil {
 			slog.Warn("dingtalk: failed to download quoted file", "error", err)
-			break
-		}
-		if file != nil {
+		} else if file != nil {
 			result.Files = append(result.Files, *file)
-			result.Counts["文件"]++
+			mounted = true
 		}
+		result.Occurrences["文件"] = append(result.Occurrences["文件"], mounted)
 	case "audio":
 		// DingTalk embeds a speech-to-text transcript; prefer it over
 		// downloading and transcribing the audio ourselves.
 		result.Text = p.quotedAudioText(msg)
 		if result.Text == "" {
 			result.Text = "[语音]"
+			result.Occurrences["语音"] = append(result.Occurrences["语音"], false)
 		}
 	case "video":
 		result.Text = "[视频]"
+		result.Occurrences["视频"] = append(result.Occurrences["视频"], false)
 	case "location":
 		result.Text = "[位置]"
 		result.Location = p.extractQuotedLocation(msg)
 	case "richText":
-		result.Text, result.Images = p.collectQuotedRichText(msg.Content, robotCode)
-		result.Counts["图"] = len(result.Images)
-		if result.Text == "" {
-			result.Text = p.quotedPlaceholder(msg)
-		}
+		var mounted []bool
+		result.Text, result.Images, mounted = p.collectQuotedRichText(msg.Content, robotCode)
+		result.Occurrences["图"] = mounted
 	default:
+		result.Text = p.quotedPlaceholder(msg)
+	}
+
+	// Spec: a quote line is emitted whenever repliedMsg is present, even when
+	// the payload yields no extractable text.
+	if result.Text == "" {
 		result.Text = p.quotedPlaceholder(msg)
 	}
 
@@ -1721,15 +1744,18 @@ func (p *Platform) collectQuotedContent(msg *repliedMessage, robotCode string) q
 
 // collectQuotedRichText parses a quoted richText payload, preserving inline
 // image positions as "[图]" placeholders and downloading each embedded image.
-func (p *Platform) collectQuotedRichText(raw json.RawMessage, robotCode string) (string, []core.ImageAttachment) {
+// mounted reports, in placeholder order, whether each image download
+// succeeded.
+func (p *Platform) collectQuotedRichText(raw json.RawMessage, robotCode string) (string, []core.ImageAttachment, []bool) {
 	var payload any
 	if err := json.Unmarshal(raw, &payload); err != nil {
 		slog.Debug("dingtalk: failed to parse quoted richText content", "error", err)
-		return "", nil
+		return "", nil, nil
 	}
 
 	text, pictureDownloads := extractRichText(payload)
 	images := make([]core.ImageAttachment, 0, len(pictureDownloads))
+	mounted := make([]bool, 0, len(pictureDownloads))
 	for _, picture := range pictureDownloads {
 		img, err := p.downloadImage(picture.DownloadCode, robotCode)
 		if err != nil && picture.FallbackCode != "" {
@@ -1737,11 +1763,13 @@ func (p *Platform) collectQuotedRichText(raw json.RawMessage, robotCode string) 
 		}
 		if err != nil {
 			slog.Warn("dingtalk: failed to download quoted richText image", "error", err)
+			mounted = append(mounted, false)
 			continue
 		}
 		images = append(images, img)
+		mounted = append(mounted, true)
 	}
-	return text, images
+	return text, images, mounted
 }
 
 func (p *Platform) formatQuotedLine(msg *repliedMessage, quotedText string) string {
@@ -1762,7 +1790,38 @@ func (p *Platform) formatQuotedLine(msg *repliedMessage, quotedText string) stri
 	if len(meta) > 0 {
 		prefix = "引用 (" + strings.Join(meta, ", ") + ")"
 	}
-	return fmt.Sprintf("%s: \"%s\"", prefix, quotedText)
+	if p.quotedTextNeedsQuotes(msg, quotedText) {
+		return fmt.Sprintf("%s: \"%s\"", prefix, quotedText)
+	}
+	return fmt.Sprintf("%s: %s", prefix, quotedText)
+}
+
+// quotedTextNeedsQuotes distinguishes actual quoted content (text,
+// interactive cards, audio transcripts, richText bodies) from bare attachment
+// placeholders. Placeholders are rendered as-is so the model sees
+// `type=picture): [图1]` rather than `"[图1]"`.
+func (p *Platform) quotedTextNeedsQuotes(msg *repliedMessage, quotedText string) bool {
+	if msg == nil {
+		return true
+	}
+	if quotedText == p.quotedPlaceholder(msg) {
+		return false
+	}
+	switch msg.MsgType {
+	case "text", "interactiveCard", "richText", "audio":
+		return !isPlaceholderOnly(quotedText)
+	default:
+		return false
+	}
+}
+
+var placeholderOnlyRe = regexp.MustCompile(`^(?:\s|\[(?:图|文件|语音|视频|位置)\])*$`)
+
+// isPlaceholderOnly reports whether s consists solely of attachment
+// placeholders and whitespace (e.g. a richText quote that only contains an
+// image).
+func isPlaceholderOnly(s string) bool {
+	return s != "" && placeholderOnlyRe.MatchString(s)
 }
 
 func (p *Platform) quotedPlaceholder(msg *repliedMessage) string {
@@ -2014,23 +2073,45 @@ var attachmentNoteKinds = []struct {
 
 // buildAttachmentNote renders the trailing note that tells the model which
 // numbered placeholders came from the quote and which from the current
-// message. Counts must only include attachments that were actually mounted.
+// message. Counts are treated as fully mounted placeholders.
 func buildAttachmentNote(quoteCounts, bodyCounts map[string]int) string {
+	return buildAttachmentNoteOccurrences(
+		countsToOccurrences(quoteCounts),
+		countsToOccurrences(bodyCounts),
+	)
+}
+
+// buildAttachmentNoteOccurrences is the occurrence-aware variant. Placeholder
+// numbers are assigned from the full occurrence sequence (failed downloads
+// still consume a number), while the summary and the "from quote/body" lists
+// only include occurrences that actually mounted an attachment.
+func buildAttachmentNoteOccurrences(quoteOccurrences, bodyOccurrences attachmentOccurrences) string {
 	var summary []string
 	var quoteParts []string
 	var bodyParts []string
 
 	for _, entry := range attachmentNoteKinds {
-		quoteCount := positiveCount(quoteCounts, entry.kind)
-		bodyCount := positiveCount(bodyCounts, entry.kind)
-		if quoteCount+bodyCount > 0 {
-			summary = append(summary, fmt.Sprintf("%d %s", quoteCount+bodyCount, entry.classifier))
+		quote := quoteOccurrences[entry.kind]
+		body := bodyOccurrences[entry.kind]
+
+		quoteMounted := countTrue(quote)
+		bodyMounted := countTrue(body)
+		if quoteMounted+bodyMounted > 0 {
+			summary = append(summary, fmt.Sprintf("%d %s", quoteMounted+bodyMounted, entry.classifier))
 		}
-		if quoteCount > 0 {
-			quoteParts = append(quoteParts, numberedPlaceholderRange(entry.kind, 0, quoteCount))
+
+		number := 1
+		for _, mounted := range quote {
+			if mounted {
+				quoteParts = append(quoteParts, fmt.Sprintf("[%s%d]", entry.kind, number))
+			}
+			number++
 		}
-		if bodyCount > 0 {
-			bodyParts = append(bodyParts, numberedPlaceholderRange(entry.kind, quoteCount, quoteCount+bodyCount))
+		for _, mounted := range body {
+			if mounted {
+				bodyParts = append(bodyParts, fmt.Sprintf("[%s%d]", entry.kind, number))
+			}
+			number++
 		}
 	}
 
@@ -2049,6 +2130,22 @@ func buildAttachmentNote(quoteCounts, bodyCounts map[string]int) string {
 	return fmt.Sprintf("（含 %s：%s）", strings.Join(summary, "、"), strings.Join(sources, "；"))
 }
 
+func countsToOccurrences(counts map[string]int) attachmentOccurrences {
+	occurrences := attachmentOccurrences{}
+	for _, entry := range attachmentNoteKinds {
+		count := positiveCount(counts, entry.kind)
+		if count <= 0 {
+			continue
+		}
+		mounted := make([]bool, count)
+		for i := range mounted {
+			mounted[i] = true
+		}
+		occurrences[entry.kind] = mounted
+	}
+	return occurrences
+}
+
 func positiveCount(counts map[string]int, kind string) int {
 	if counts == nil {
 		return 0
@@ -2059,12 +2156,14 @@ func positiveCount(counts map[string]int, kind string) int {
 	return 0
 }
 
-func numberedPlaceholderRange(kind string, offset, end int) string {
-	var b strings.Builder
-	for i := offset + 1; i <= end; i++ {
-		fmt.Fprintf(&b, "[%s%d]", kind, i)
+func countTrue(values []bool) int {
+	count := 0
+	for _, value := range values {
+		if value {
+			count++
+		}
 	}
-	return b.String()
+	return count
 }
 
 // ReconstructReplyCtx implements core.ReplyContextReconstructor.

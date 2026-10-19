@@ -371,7 +371,7 @@ func TestFormatReplyContent_NonTextMsgType(t *testing.T) {
 		},
 	}
 	result := p.formatReplyContent(richText, "fallback")
-	expected := "引用 (type=image): \"[图]\"\n\nuser reply"
+	expected := "引用 (type=image): [图]\n\nuser reply"
 	if result != expected {
 		t.Errorf("formatReplyContent() = %q, want %q", result, expected)
 	}
@@ -644,8 +644,49 @@ func TestFormatReplyContent_EmptyQuotedText(t *testing.T) {
 		},
 	}
 	result := p.formatReplyContent(richText, "fallback")
-	if result != "user reply" {
-		t.Errorf("formatReplyContent() = %q, want %q", result, "user reply")
+	expected := "引用 (type=text): [text]\n\nuser reply"
+	if result != expected {
+		t.Errorf("formatReplyContent() = %q, want %q", result, expected)
+	}
+}
+
+func TestFormatQuotedLine_PlaceholderNotQuoted(t *testing.T) {
+	p := &Platform{}
+	got := p.formatQuotedLine(&repliedMessage{MsgType: "picture"}, "[图]")
+	want := "引用 (type=picture): [图]"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestFormatQuotedLine_AudioTranscriptQuoted(t *testing.T) {
+	p := &Platform{}
+	got := p.formatQuotedLine(&repliedMessage{MsgType: "audio"}, "帮我查下这个病人")
+	want := `引用 (type=audio): "帮我查下这个病人"`
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestFormatQuotedLine_AudioPlaceholderNotQuoted(t *testing.T) {
+	p := &Platform{}
+	got := p.formatQuotedLine(&repliedMessage{MsgType: "audio"}, "[语音]")
+	want := "引用 (type=audio): [语音]"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestBuildQuotedReply_EmptyTextQuoteStillEmitsLine(t *testing.T) {
+	p := &Platform{}
+	repliedContent, _ := json.Marshal(repliedTextContent{Text: ""})
+	got := p.buildQuotedReply(&richTextContent{
+		IsReplyMsg: true,
+		RepliedMsg: &repliedMessage{MsgType: "text", Content: repliedContent},
+	}, "", "", nil)
+	want := "引用 (type=text): [text]"
+	if got.Text != want {
+		t.Errorf("Text = %q, want %q", got.Text, want)
 	}
 }
 
@@ -747,6 +788,28 @@ func TestBuildAttachmentNote_BodyOnly(t *testing.T) {
 	}
 }
 
+func TestBuildAttachmentNoteOccurrences_FailedQuoteStillOccupiesNumber(t *testing.T) {
+	got := buildAttachmentNoteOccurrences(
+		attachmentOccurrences{"图": []bool{false}},
+		attachmentOccurrences{"图": []bool{true}},
+	)
+	want := "（含 1 张图片：[图2] 来自本条）"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestBuildAttachmentNoteOccurrences_FailedBodyNotListed(t *testing.T) {
+	got := buildAttachmentNoteOccurrences(
+		nil,
+		attachmentOccurrences{"图": []bool{true, false, true}},
+	)
+	want := "（含 2 张图片：[图1][图3] 来自本条）"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
 // ──────────────────────────────────────────────────────────────
 // Quoted message integration (Task 7)
 // ──────────────────────────────────────────────────────────────
@@ -804,7 +867,7 @@ func TestOnRawMessage_QuotedPictureWithEmptyBodyKeepsMessage(t *testing.T) {
 	if got == nil {
 		t.Fatal("handler was not called; quoted picture with empty body was dropped")
 	}
-	want := "引用 (msgId=q1, senderId=u1, type=picture): \"[图1]\"\n\n（含 1 张图片：[图1] 来自引用）"
+	want := "引用 (msgId=q1, senderId=u1, type=picture): [图1]\n\n（含 1 张图片：[图1] 来自引用）"
 	if got.Content != want {
 		t.Errorf("Content = %q, want %q", got.Content, want)
 	}
@@ -989,7 +1052,7 @@ func TestOnRawMessage_QuotedAttachmentsPrecedeBodyAttachments(t *testing.T) {
 	if got == nil {
 		t.Fatal("handler was not called")
 	}
-	want := "引用 (type=picture): \"[图1]\"\n\n正文 [图2]\n\n（含 2 张图片：[图1] 来自引用；[图2] 来自本条）"
+	want := "引用 (type=picture): [图1]\n\n正文 [图2]\n\n（含 2 张图片：[图1] 来自引用；[图2] 来自本条）"
 	if got.Content != want {
 		t.Errorf("Content = %q, want %q", got.Content, want)
 	}
@@ -1001,6 +1064,70 @@ func TestOnRawMessage_QuotedAttachmentsPrecedeBodyAttachments(t *testing.T) {
 	}
 	if string(got.Images[1].Data) != "body-image" {
 		t.Errorf("Images[1] = %q, want body image second", got.Images[1].Data)
+	}
+}
+
+func TestOnRawMessage_FailedQuotedImageKeepsNumberAlignment(t *testing.T) {
+	// The quoted image fails to download but still consumes [图1]; the body
+	// image is mounted and must be reported as [图2], not [图1].
+	imageSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write([]byte("body-image"))
+	}))
+	defer imageSrv.Close()
+
+	rt := &dingtalkDownloadRT{
+		accessToken:      "tok-failed-quote",
+		downloadURL:      imageSrv.URL,
+		failDownloadCode: "dc-quote-fail",
+	}
+
+	var got *core.Message
+	p := &Platform{
+		robotCode:  "robot-1",
+		httpClient: &http.Client{Transport: rt},
+		handler: func(_ core.Platform, msg *core.Message) {
+			got = msg
+		},
+	}
+
+	p.onRawMessage(`{
+		"msgtype": "richText",
+		"msgId": "msg-failed-quote-1",
+		"conversationType": "1",
+		"conversationId": "conv-1",
+		"senderStaffId": "user-1",
+		"senderNick": "Alice",
+		"sessionWebhook": "https://example.invalid/webhook",
+		"robotCode": "robot-from-callback",
+		"content": {
+			"richText": [
+				{"text": "正文 "},
+				{"downloadCode": "dc-body-ok"}
+			]
+		},
+		"text": {
+			"content": "正文",
+			"isReplyMsg": true,
+			"repliedMsg": {
+				"msgType": "picture",
+				"content": {"downloadCode": "dc-quote-fail"}
+			}
+		}
+	}`)
+
+	if got == nil {
+		t.Fatal("handler was not called")
+	}
+	want := "引用 (type=picture): [图1]\n\n正文 [图2]\n\n（含 1 张图片：[图2] 来自本条）"
+	if got.Content != want {
+		t.Errorf("Content = %q, want %q", got.Content, want)
+	}
+	if len(got.Images) != 1 {
+		t.Fatalf("Images len = %d, want 1 (body image only)", len(got.Images))
+	}
+	if string(got.Images[0].Data) != "body-image" {
+		t.Errorf("Images[0] = %q, want body-image", got.Images[0].Data)
 	}
 }
 
