@@ -1510,10 +1510,7 @@ func (p *Platform) formatReplyContent(richText *richTextContent, fallback string
 		return content
 	}
 
-	quotedText, placeholder := p.extractQuotedMessageText(richText.RepliedMsg)
-	if quotedText == "" {
-		quotedText = placeholder
-	}
+	quotedText, _ := p.extractQuotedMessageText(richText.RepliedMsg)
 	if quotedText == "" {
 		return content
 	}

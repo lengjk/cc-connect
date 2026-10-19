@@ -371,9 +371,8 @@ func TestFormatReplyContent_NonTextMsgType(t *testing.T) {
 		},
 	}
 	result := p.formatReplyContent(richText, "fallback")
-	want := "引用: \"[图]\"\n\nuser reply"
-	if result != want {
-		t.Errorf("formatReplyContent() = %q, want %q", result, want)
+	if result != "user reply" {
+		t.Errorf("formatReplyContent() = %q, want %q", result, "user reply")
 	}
 }
 
