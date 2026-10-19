@@ -1398,6 +1398,149 @@ func TestDownloadQuotedImage(t *testing.T) {
 	})
 }
 
+func TestQuotedFile(t *testing.T) {
+	const fileBody = "pdf-bytes"
+	const fileName = "制度.pdf"
+
+	fileSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/pdf")
+		_, _ = w.Write([]byte(fileBody))
+	}))
+	defer fileSrv.Close()
+
+	t.Run("downloads file with original name", func(t *testing.T) {
+		rt := &dingtalkDownloadRT{
+			accessToken: "tok-quoted-file",
+			downloadURL: fileSrv.URL,
+		}
+		p := &Platform{
+			clientID:     "cid",
+			clientSecret: "csec",
+			robotCode:    "robot-1",
+			httpClient:   &http.Client{Transport: rt},
+		}
+
+		raw := `{"downloadCode":"dc","fileName":"` + fileName + `"}`
+		file, err := p.downloadQuotedFile(&repliedMessage{MsgType: "file", Content: json.RawMessage(raw)})
+		if err != nil {
+			t.Fatalf("downloadQuotedFile() error = %v", err)
+		}
+		if file == nil {
+			t.Fatal("expected file attachment, got nil")
+		}
+		if file.FileName != fileName {
+			t.Errorf("FileName = %q, want %q", file.FileName, fileName)
+		}
+		if string(file.Data) != fileBody {
+			t.Errorf("file data = %q, want %q", file.Data, fileBody)
+		}
+		if file.MimeType != "application/pdf" {
+			t.Errorf("MimeType = %q, want application/pdf", file.MimeType)
+		}
+		if len(rt.requestDownloadCodes) != 1 || rt.requestDownloadCodes[0] != "dc" {
+			t.Errorf("download codes = %v, want [dc]", rt.requestDownloadCodes)
+		}
+	})
+
+	t.Run("nil message returns nil", func(t *testing.T) {
+		p := &Platform{}
+		file, err := p.downloadQuotedFile(nil)
+		if err != nil || file != nil {
+			t.Fatalf("downloadQuotedFile(nil) = (%v, %v), want (nil, nil)", file, err)
+		}
+	})
+
+	t.Run("missing downloadCode returns error", func(t *testing.T) {
+		p := &Platform{}
+		_, err := p.downloadQuotedFile(&repliedMessage{MsgType: "file", Content: json.RawMessage(`{"fileName":"x.pdf"}`)})
+		if err == nil {
+			t.Fatal("expected error for missing downloadCode")
+		}
+	})
+
+	t.Run("invalid JSON returns error", func(t *testing.T) {
+		p := &Platform{}
+		_, err := p.downloadQuotedFile(&repliedMessage{MsgType: "file", Content: json.RawMessage(`not-json`)})
+		if err == nil {
+			t.Fatal("expected error for invalid JSON")
+		}
+	})
+}
+
+func TestQuotedAudio(t *testing.T) {
+	t.Run("returns recognition text without downloading", func(t *testing.T) {
+		rt := &countingRT{}
+		p := &Platform{httpClient: &http.Client{Transport: rt}}
+
+		raw := `{"downloadCode":"dc","recognition":"  帮我查下这个病人  "}`
+		got := p.quotedAudioText(&repliedMessage{MsgType: "audio", Content: json.RawMessage(raw)})
+		if got != "帮我查下这个病人" {
+			t.Errorf("quotedAudioText() = %q, want %q", got, "帮我查下这个病人")
+		}
+		if rt.calls != 0 {
+			t.Errorf("made %d HTTP requests, want 0 (recognition should not download)", rt.calls)
+		}
+	})
+
+	t.Run("empty recognition returns empty", func(t *testing.T) {
+		p := &Platform{}
+		got := p.quotedAudioText(&repliedMessage{MsgType: "audio", Content: json.RawMessage(`{"downloadCode":"dc"}`)})
+		if got != "" {
+			t.Errorf("quotedAudioText() = %q, want empty", got)
+		}
+	})
+
+	t.Run("nil or invalid content returns empty", func(t *testing.T) {
+		p := &Platform{}
+		if got := p.quotedAudioText(nil); got != "" {
+			t.Errorf("quotedAudioText(nil) = %q, want empty", got)
+		}
+		if got := p.quotedAudioText(&repliedMessage{MsgType: "audio", Content: json.RawMessage(`not-json`)}); got != "" {
+			t.Errorf("quotedAudioText(invalid JSON) = %q, want empty", got)
+		}
+	})
+}
+
+func TestQuotedLocation(t *testing.T) {
+	t.Run("parses coordinates", func(t *testing.T) {
+		p := &Platform{}
+		raw := `{"latitude":1,"longitude":2,"title":"医院"}`
+		loc := p.extractQuotedLocation(&repliedMessage{MsgType: "location", Content: json.RawMessage(raw)})
+		if loc == nil {
+			t.Fatal("expected location attachment, got nil")
+		}
+		if loc.Latitude != 1 {
+			t.Errorf("Latitude = %v, want 1", loc.Latitude)
+		}
+		if loc.Longitude != 2 {
+			t.Errorf("Longitude = %v, want 2", loc.Longitude)
+		}
+	})
+
+	t.Run("nil or incomplete content returns nil", func(t *testing.T) {
+		p := &Platform{}
+		if loc := p.extractQuotedLocation(nil); loc != nil {
+			t.Errorf("extractQuotedLocation(nil) = %v, want nil", loc)
+		}
+		if loc := p.extractQuotedLocation(&repliedMessage{MsgType: "location", Content: json.RawMessage(`{"latitude":1}`)}); loc != nil {
+			t.Errorf("extractQuotedLocation(missing longitude) = %v, want nil", loc)
+		}
+		if loc := p.extractQuotedLocation(&repliedMessage{MsgType: "location", Content: json.RawMessage(`not-json`)}); loc != nil {
+			t.Errorf("extractQuotedLocation(invalid JSON) = %v, want nil", loc)
+		}
+	})
+}
+
+// countingRT records HTTP calls so tests can assert that no download happened.
+type countingRT struct {
+	calls int
+}
+
+func (c *countingRT) RoundTrip(req *http.Request) (*http.Response, error) {
+	c.calls++
+	return nil, fmt.Errorf("unexpected HTTP request: %s", req.URL)
+}
+
 // dingtalkDownloadRT mocks /v1.0/oauth2/accessToken and
 // /v1.0/robot/messageFiles/download. The latter returns downloadURL pointing
 // to a test server that serves the actual attachment body.

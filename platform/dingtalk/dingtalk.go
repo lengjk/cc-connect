@@ -634,6 +634,68 @@ func (p *Platform) downloadQuotedImage(msg *repliedMessage, robotCode string) (*
 	return &img, nil
 }
 
+// downloadQuotedFile downloads the file referenced by a quoted message and
+// returns it as an attachment. Callers should log failures and keep the
+// placeholder text instead of dropping the whole quoted message.
+func (p *Platform) downloadQuotedFile(msg *repliedMessage) (*core.FileAttachment, error) {
+	if msg == nil {
+		return nil, nil
+	}
+	var payload struct {
+		DownloadCode string `json:"downloadCode"`
+		FileName     string `json:"fileName"`
+	}
+	if err := json.Unmarshal(msg.Content, &payload); err != nil {
+		return nil, err
+	}
+	if payload.DownloadCode == "" {
+		return nil, fmt.Errorf("missing downloadCode")
+	}
+	return p.fetchFileAttachment(payload.DownloadCode, payload.FileName)
+}
+
+// fetchFileAttachment downloads a DingTalk file by downloadCode and returns it
+// as an attachment. It is shared by direct file messages and quoted files.
+// DingTalk caps a single file at 100 MiB; 50 MiB is plenty for agent inputs and
+// matches what other platforms accept without OOM risk.
+func (p *Platform) fetchFileAttachment(downloadCode, fileName string) (*core.FileAttachment, error) {
+	downloadURL, err := p.getDownloadURL(downloadCode)
+	if err != nil {
+		return nil, fmt.Errorf("get download URL: %w", err)
+	}
+
+	resp, err := p.httpClient.Get(downloadURL)
+	if err != nil {
+		return nil, fmt.Errorf("http get: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("download returned status %d", resp.StatusCode)
+	}
+
+	const maxFileBytes = 50 * 1024 * 1024
+	fileBytes, err := io.ReadAll(io.LimitReader(resp.Body, maxFileBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read file data: %w", err)
+	}
+	if len(fileBytes) > maxFileBytes {
+		return nil, fmt.Errorf("file too large: size %d exceeds limit %d", len(fileBytes), maxFileBytes)
+	}
+
+	mimeType := resp.Header.Get("Content-Type")
+	if mimeType == "" {
+		mimeType = "application/octet-stream"
+	}
+
+	slog.Info("dingtalk: file downloaded successfully", "size", len(fileBytes), "mime", mimeType, "file_name", fileName)
+	return &core.FileAttachment{
+		MimeType: mimeType,
+		Data:     fileBytes,
+		FileName: fileName,
+	}, nil
+}
+
 // handleFileMessage downloads a file attachment (msgtype=file) and dispatches
 // it to the engine as a core.FileAttachment so the agent can read its contents.
 // Mirrors handleImageMessage but uses a larger size cap (50 MiB) and preserves
@@ -655,43 +717,11 @@ func (p *Platform) handleFileMessage(data *chatbot.BotCallbackDataModel, session
 
 	fileName, _ := fileData["fileName"].(string)
 
-	downloadURL, err := p.getDownloadURL(downloadCode)
+	file, err := p.fetchFileAttachment(downloadCode, fileName)
 	if err != nil {
-		slog.Error("dingtalk: failed to get file download URL", "error", err)
+		slog.Error("dingtalk: failed to download file", "error", err, "file_name", fileName)
 		return
 	}
-
-	resp, err := p.httpClient.Get(downloadURL)
-	if err != nil {
-		slog.Error("dingtalk: failed to download file", "error", err)
-		return
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	if resp.StatusCode != http.StatusOK {
-		slog.Error("dingtalk: file download returned status", "status", resp.StatusCode)
-		return
-	}
-
-	// DingTalk caps single file at 100 MiB; 50 MiB is plenty for agent inputs
-	// and matches what other platforms accept without OOM risk.
-	const maxFileBytes = 50 * 1024 * 1024
-	fileBytes, err := io.ReadAll(io.LimitReader(resp.Body, maxFileBytes+1))
-	if err != nil {
-		slog.Error("dingtalk: failed to read file data", "error", err)
-		return
-	}
-	if len(fileBytes) > maxFileBytes {
-		slog.Error("dingtalk: file too large, dropping", "size", len(fileBytes), "limit", maxFileBytes, "file_name", fileName)
-		return
-	}
-
-	mimeType := resp.Header.Get("Content-Type")
-	if mimeType == "" {
-		mimeType = "application/octet-stream"
-	}
-
-	slog.Info("dingtalk: file downloaded successfully", "size", len(fileBytes), "mime", mimeType, "file_name", fileName)
 
 	msg := &core.Message{
 		SessionKey: sessionKey,
@@ -708,11 +738,7 @@ func (p *Platform) handleFileMessage(data *chatbot.BotCallbackDataModel, session
 			messageID:      data.MsgId,
 			isGroup:        data.ConversationType == "2",
 		},
-		Files: []core.FileAttachment{{
-			MimeType: mimeType,
-			Data:     fileBytes,
-			FileName: fileName,
-		}},
+		Files: []core.FileAttachment{*file},
 	}
 
 	p.handler(p, msg)
@@ -1596,6 +1622,45 @@ func (p *Platform) extractQuotedMessageText(msg *repliedMessage) (text string, p
 		return p.extractInteractiveCardQuotedText(msg.Content), ""
 	default:
 		return "", p.quotedPlaceholder(msg)
+	}
+}
+
+// quotedAudioText returns DingTalk's speech-to-text transcript embedded in a
+// quoted audio message. The audio itself is not downloaded: the transcript is
+// enough context for the agent.
+func (p *Platform) quotedAudioText(msg *repliedMessage) string {
+	if msg == nil {
+		return ""
+	}
+	var payload struct {
+		Recognition string `json:"recognition"`
+	}
+	if err := json.Unmarshal(msg.Content, &payload); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(payload.Recognition)
+}
+
+// extractQuotedLocation parses the coordinates embedded in a quoted location
+// message. It returns nil when the payload is malformed or lacks either
+// coordinate.
+func (p *Platform) extractQuotedLocation(msg *repliedMessage) *core.LocationAttachment {
+	if msg == nil {
+		return nil
+	}
+	var payload struct {
+		Latitude  *float64 `json:"latitude"`
+		Longitude *float64 `json:"longitude"`
+	}
+	if err := json.Unmarshal(msg.Content, &payload); err != nil {
+		return nil
+	}
+	if payload.Latitude == nil || payload.Longitude == nil {
+		return nil
+	}
+	return &core.LocationAttachment{
+		Latitude:  *payload.Latitude,
+		Longitude: *payload.Longitude,
 	}
 }
 
