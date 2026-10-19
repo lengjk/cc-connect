@@ -305,7 +305,7 @@ func TestFormatReplyContent_WithQuotedText(t *testing.T) {
 		},
 	}
 	result := p.formatReplyContent(richText, "fallback")
-	expected := "引用: \"original message\"\n\nuser reply"
+	expected := "引用 (type=text): \"original message\"\n\nuser reply"
 	if result != expected {
 		t.Errorf("formatReplyContent() = %q, want %q", result, expected)
 	}
@@ -323,7 +323,7 @@ func TestFormatReplyContent_EmptyContent_UsesFallback(t *testing.T) {
 		},
 	}
 	result := p.formatReplyContent(richText, "fallback text")
-	expected := "引用: \"quoted\"\n\nfallback text"
+	expected := "引用 (type=text): \"quoted\"\n\nfallback text"
 	if result != expected {
 		t.Errorf("formatReplyContent() = %q, want %q", result, expected)
 	}
@@ -341,7 +341,7 @@ func TestFormatReplyContent_TextQuotePreservesWhitespace(t *testing.T) {
 		},
 	}
 	result := p.formatReplyContent(richText, "fallback")
-	expected := "引用: \"  original message  \"\n\nuser reply"
+	expected := "引用 (type=text): \"  original message  \"\n\nuser reply"
 	if result != expected {
 		t.Errorf("formatReplyContent() = %q, want %q", result, expected)
 	}
@@ -371,8 +371,9 @@ func TestFormatReplyContent_NonTextMsgType(t *testing.T) {
 		},
 	}
 	result := p.formatReplyContent(richText, "fallback")
-	if result != "user reply" {
-		t.Errorf("formatReplyContent() = %q, want %q", result, "user reply")
+	expected := "引用 (type=image): \"[图]\"\n\nuser reply"
+	if result != expected {
+		t.Errorf("formatReplyContent() = %q, want %q", result, expected)
 	}
 }
 
@@ -395,7 +396,7 @@ func TestFormatReplyContent_WithQuotedInteractiveCardContent(t *testing.T) {
 	}
 
 	result := p.formatReplyContent(richText, "fallback")
-	expected := "引用: \"bot card answer\"\n\nuser reply"
+	expected := "引用 (type=interactiveCard): \"bot card answer\"\n\nuser reply"
 	if result != expected {
 		t.Errorf("formatReplyContent() = %q, want %q", result, expected)
 	}
@@ -420,7 +421,7 @@ func TestFormatReplyContent_WithQuotedInteractiveCardCustomTemplateKey(t *testin
 	}
 
 	result := p.formatReplyContent(richText, "fallback")
-	expected := "引用: \"custom body content\"\n\nnext question"
+	expected := "引用 (type=interactiveCard): \"custom body content\"\n\nnext question"
 	if result != expected {
 		t.Errorf("formatReplyContent() = %q, want %q", result, expected)
 	}
@@ -440,7 +441,7 @@ func TestFormatReplyContent_WithQuotedInteractiveCardNestedJSONEnvelope(t *testi
 	}
 
 	result := p.formatReplyContent(richText, "fallback")
-	expected := "引用: \"nested card answer\"\n\ncontinue"
+	expected := "引用 (type=interactiveCard): \"nested card answer\"\n\ncontinue"
 	if result != expected {
 		t.Errorf("formatReplyContent() = %q, want %q", result, expected)
 	}
@@ -461,7 +462,7 @@ func TestFormatReplyContent_WithQuotedInteractiveCardTopLevelFallback(t *testing
 	}
 
 	result := p.formatReplyContent(richText, "fallback")
-	expected := "引用: \"all checks passed\"\n\nwhat next?"
+	expected := "引用 (type=interactiveCard): \"all checks passed\"\n\nwhat next?"
 	if result != expected {
 		t.Errorf("formatReplyContent() = %q, want %q", result, expected)
 	}
@@ -486,7 +487,7 @@ func TestFormatReplyContent_InteractiveCardPreservesVisibleJSONContent(t *testin
 	}
 
 	result := p.formatReplyContent(richText, "fallback")
-	expected := "引用: \"{\"status\":\"ok\"}\"\n\nfollow up"
+	expected := "引用 (type=interactiveCard): \"{\"status\":\"ok\"}\"\n\nfollow up"
 	if result != expected {
 		t.Errorf("formatReplyContent() = %q, want %q", result, expected)
 	}
@@ -507,7 +508,7 @@ func TestFormatReplyContent_InteractiveCardTopLevelFallbackIgnoresCustomKey(t *t
 	}
 
 	result := p.formatReplyContent(richText, "fallback")
-	expected := "引用: \"top-level content\"\n\nfollow up"
+	expected := "引用 (type=interactiveCard): \"top-level content\"\n\nfollow up"
 	if result != expected {
 		t.Errorf("formatReplyContent() = %q, want %q", result, expected)
 	}
@@ -536,7 +537,7 @@ func TestFormatReplyContent_TruncatesLongQuotedInteractiveCardContent(t *testing
 	}
 
 	result := p.formatReplyContent(richText, "fallback")
-	expectedPrefix := "引用: \"" + strings.Repeat("x", maxQuotedMessageRunes) + "...\"\n\nshort reply"
+	expectedPrefix := "引用 (type=interactiveCard): \"" + strings.Repeat("x", maxQuotedMessageRunes) + "...\"\n\nshort reply"
 	if result != expectedPrefix {
 		t.Errorf("formatReplyContent() length = %d, want truncated output length %d", len([]rune(result)), len([]rune(expectedPrefix)))
 	}
@@ -579,7 +580,7 @@ func TestOnRawMessage_QuotedInteractiveCardEnrichesMessageContent(t *testing.T) 
 	if got == nil {
 		t.Fatal("handler was not called")
 	}
-	expected := "引用: \"previous card answer\"\n\nplease continue"
+	expected := "引用 (type=interactiveCard): \"previous card answer\"\n\nplease continue"
 	if got.Content != expected {
 		t.Errorf("message content = %q, want %q", got.Content, expected)
 	}
@@ -692,6 +693,314 @@ func TestQuotedPlaceholder_Types(t *testing.T) {
 		if got != want {
 			t.Errorf("%s: got %q, want %q", msgType, got, want)
 		}
+	}
+}
+
+func TestNumberPlaceholders(t *testing.T) {
+	in := "[图]\n文字\n[图]\n[文件]"
+	got := numberPlaceholders(in)
+	want := "[图1]\n文字\n[图2]\n[文件1]"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestNumberPlaceholders_EachTypeIndependent(t *testing.T) {
+	in := "[语音][视频][语音][文件][视频]"
+	got := numberPlaceholders(in)
+	want := "[语音1][视频1][语音2][文件1][视频2]"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestBuildAttachmentNote(t *testing.T) {
+	got := buildAttachmentNote(map[string]int{"图": 1}, map[string]int{"图": 1, "文件": 1})
+	want := "（含 2 张图片、1 个文件：[图1] 来自引用；[图2][文件1] 来自本条）"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestBuildAttachmentNote_Empty(t *testing.T) {
+	if got := buildAttachmentNote(nil, nil); got != "" {
+		t.Errorf("got %q, want empty", got)
+	}
+	if got := buildAttachmentNote(map[string]int{}, map[string]int{}); got != "" {
+		t.Errorf("got %q, want empty", got)
+	}
+}
+
+func TestBuildAttachmentNote_QuoteOnly(t *testing.T) {
+	got := buildAttachmentNote(map[string]int{"文件": 1}, nil)
+	want := "（含 1 个文件：[文件1] 来自引用）"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestBuildAttachmentNote_BodyOnly(t *testing.T) {
+	got := buildAttachmentNote(nil, map[string]int{"图": 2})
+	want := "（含 2 张图片：[图1][图2] 来自本条）"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// ──────────────────────────────────────────────────────────────
+// Quoted message integration (Task 7)
+// ──────────────────────────────────────────────────────────────
+
+func newQuotedImageTestPlatform(t *testing.T, imageBody string, handler func(*core.Message)) *Platform {
+	t.Helper()
+	imageSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write([]byte(imageBody))
+	}))
+	t.Cleanup(imageSrv.Close)
+
+	rt := &dingtalkDownloadRT{
+		accessToken: "tok-quoted-integration",
+		downloadURL: imageSrv.URL,
+	}
+	return &Platform{
+		clientID:     "cid",
+		clientSecret: "csec",
+		robotCode:    "robot-1",
+		httpClient:   &http.Client{Transport: rt},
+		handler: func(_ core.Platform, msg *core.Message) {
+			handler(msg)
+		},
+	}
+}
+
+func TestOnRawMessage_QuotedPictureWithEmptyBodyKeepsMessage(t *testing.T) {
+	var got *core.Message
+	p := newQuotedImageTestPlatform(t, "quoted-image-bytes", func(msg *core.Message) {
+		got = msg
+	})
+
+	p.onRawMessage(`{
+		"msgtype": "text",
+		"msgId": "msg-quoted-pic-1",
+		"conversationType": "1",
+		"conversationId": "conv-1",
+		"senderStaffId": "user-1",
+		"senderNick": "Alice",
+		"sessionWebhook": "https://example.invalid/webhook",
+		"robotCode": "robot-from-callback",
+		"text": {
+			"content": "",
+			"isReplyMsg": true,
+			"repliedMsg": {
+				"msgId": "q1",
+				"senderId": "u1",
+				"msgType": "picture",
+				"content": {"downloadCode": "dc-quoted-picture"}
+			}
+		}
+	}`)
+
+	if got == nil {
+		t.Fatal("handler was not called; quoted picture with empty body was dropped")
+	}
+	want := "引用 (msgId=q1, senderId=u1, type=picture): \"[图1]\"\n\n（含 1 张图片：[图1] 来自引用）"
+	if got.Content != want {
+		t.Errorf("Content = %q, want %q", got.Content, want)
+	}
+	if len(got.Images) != 1 {
+		t.Fatalf("Images len = %d, want 1", len(got.Images))
+	}
+	if string(got.Images[0].Data) != "quoted-image-bytes" {
+		t.Errorf("image data = %q, want quoted-image-bytes", got.Images[0].Data)
+	}
+}
+
+func TestOnRawMessage_QuotedTextIncludesMetadata(t *testing.T) {
+	var got *core.Message
+	p := &Platform{
+		handler: func(_ core.Platform, msg *core.Message) {
+			got = msg
+		},
+	}
+
+	p.onRawMessage(`{
+		"msgtype": "text",
+		"msgId": "msg-quoted-text-1",
+		"conversationType": "1",
+		"conversationId": "conv-1",
+		"senderStaffId": "user-1",
+		"senderNick": "Alice",
+		"sessionWebhook": "https://example.invalid/webhook",
+		"text": {
+			"content": "正文",
+			"isReplyMsg": true,
+			"repliedMsg": {
+				"msgId": "q-text",
+				"senderId": "u-text",
+				"msgType": "text",
+				"content": {"text": "原文"}
+			}
+		}
+	}`)
+
+	if got == nil {
+		t.Fatal("handler was not called")
+	}
+	want := "引用 (msgId=q-text, senderId=u-text, type=text): \"原文\"\n\n正文"
+	if got.Content != want {
+		t.Errorf("Content = %q, want %q", got.Content, want)
+	}
+}
+
+func TestOnRawMessage_QuotedTextOmitsMissingMetadata(t *testing.T) {
+	var got *core.Message
+	p := &Platform{
+		handler: func(_ core.Platform, msg *core.Message) {
+			got = msg
+		},
+	}
+
+	p.onRawMessage(`{
+		"msgtype": "text",
+		"msgId": "msg-quoted-text-2",
+		"conversationType": "1",
+		"conversationId": "conv-1",
+		"senderStaffId": "user-1",
+		"senderNick": "Alice",
+		"sessionWebhook": "https://example.invalid/webhook",
+		"text": {
+			"content": "正文",
+			"isReplyMsg": true,
+			"repliedMsg": {
+				"msgType": "text",
+				"content": {"text": "原文"}
+			}
+		}
+	}`)
+
+	if got == nil {
+		t.Fatal("handler was not called")
+	}
+	want := "引用 (type=text): \"原文\"\n\n正文"
+	if got.Content != want {
+		t.Errorf("Content = %q, want %q", got.Content, want)
+	}
+}
+
+func TestOnRawMessage_QuotedRichTextDownloadsImages(t *testing.T) {
+	var got *core.Message
+	p := newQuotedImageTestPlatform(t, "quoted-richtext-image", func(msg *core.Message) {
+		got = msg
+	})
+
+	p.onRawMessage(`{
+		"msgtype": "text",
+		"msgId": "msg-quoted-richtext-1",
+		"conversationType": "1",
+		"conversationId": "conv-1",
+		"senderStaffId": "user-1",
+		"senderNick": "Alice",
+		"sessionWebhook": "https://example.invalid/webhook",
+		"robotCode": "robot-from-callback",
+		"text": {
+			"content": "继续",
+			"isReplyMsg": true,
+			"repliedMsg": {
+				"msgType": "richText",
+				"content": {
+					"richText": [
+						{"text": "看图 "},
+						{"downloadCode": "dc-quoted-richtext"},
+						{"text": " 完毕"}
+					]
+				}
+			}
+		}
+	}`)
+
+	if got == nil {
+		t.Fatal("handler was not called")
+	}
+	want := "引用 (type=richText): \"看图 [图1] 完毕\"\n\n继续\n\n（含 1 张图片：[图1] 来自引用）"
+	if got.Content != want {
+		t.Errorf("Content = %q, want %q", got.Content, want)
+	}
+	if len(got.Images) != 1 {
+		t.Fatalf("Images len = %d, want 1", len(got.Images))
+	}
+	if string(got.Images[0].Data) != "quoted-richtext-image" {
+		t.Errorf("image data = %q, want quoted-richtext-image", got.Images[0].Data)
+	}
+}
+
+func TestOnRawMessage_QuotedAttachmentsPrecedeBodyAttachments(t *testing.T) {
+	var bodies []string
+	imageSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		body := "body-image"
+		if len(bodies) == 0 {
+			body = "body-image"
+		} else {
+			body = "quote-image"
+		}
+		bodies = append(bodies, body)
+		_, _ = w.Write([]byte(body))
+	}))
+	defer imageSrv.Close()
+
+	var got *core.Message
+	p := &Platform{
+		robotCode: "robot-1",
+		httpClient: &http.Client{Transport: &dingtalkDownloadRT{
+			accessToken: "tok-ordering",
+			downloadURL: imageSrv.URL,
+		}},
+		handler: func(_ core.Platform, msg *core.Message) {
+			got = msg
+		},
+	}
+
+	p.onRawMessage(`{
+		"msgtype": "richText",
+		"msgId": "msg-quoted-order-1",
+		"conversationType": "1",
+		"conversationId": "conv-1",
+		"senderStaffId": "user-1",
+		"senderNick": "Alice",
+		"sessionWebhook": "https://example.invalid/webhook",
+		"robotCode": "robot-from-callback",
+		"content": {
+			"richText": [
+				{"text": "正文 "},
+				{"downloadCode": "dc-body-picture"}
+			]
+		},
+		"text": {
+			"content": "正文",
+			"isReplyMsg": true,
+			"repliedMsg": {
+				"msgType": "picture",
+				"content": {"downloadCode": "dc-quoted-picture"}
+			}
+		}
+	}`)
+
+	if got == nil {
+		t.Fatal("handler was not called")
+	}
+	want := "引用 (type=picture): \"[图1]\"\n\n正文 [图2]\n\n（含 2 张图片：[图1] 来自引用；[图2] 来自本条）"
+	if got.Content != want {
+		t.Errorf("Content = %q, want %q", got.Content, want)
+	}
+	if len(got.Images) != 2 {
+		t.Fatalf("Images len = %d, want 2", len(got.Images))
+	}
+	if string(got.Images[0].Data) != "quote-image" {
+		t.Errorf("Images[0] = %q, want quoted image first", got.Images[0].Data)
+	}
+	if string(got.Images[1].Data) != "body-image" {
+		t.Errorf("Images[1] = %q, want body image second", got.Images[1].Data)
 	}
 }
 
@@ -1193,7 +1502,7 @@ func TestOnRawMessage_RichTextForwardsInlineImage(t *testing.T) {
 
 	select {
 	case msg := <-captured:
-		if msg.Content != "Please inspect [图]this screenshot" {
+		if msg.Content != "Please inspect [图1]this screenshot" {
 			t.Fatalf("Content = %q, want rich text", msg.Content)
 		}
 		if len(msg.Images) != 1 {
@@ -1982,7 +2291,7 @@ func TestOnRawMessage_RichTextWithReplyEnrichesContent(t *testing.T) {
 	if got == nil {
 		t.Fatal("handler was not called for richText reply message")
 	}
-	expected := "引用: \"what about the bug?\"\n\nplease check this"
+	expected := "引用 (type=text): \"what about the bug?\"\n\nplease check this"
 	if got.Content != expected {
 		t.Errorf("message content = %q, want %q", got.Content, expected)
 	}
@@ -2027,7 +2336,7 @@ func TestOnRawMessage_RichTextWithoutIsReplyMsgUsesRichTextBody(t *testing.T) {
 	if got == nil {
 		t.Fatal("handler was not called for richText message without isReplyMsg")
 	}
-	if strings.HasPrefix(got.Content, "引用: ") {
+	if strings.HasPrefix(got.Content, "引用") {
 		t.Errorf("message content = %q, must not carry the quote prefix when isReplyMsg is absent", got.Content)
 	}
 	want := "from richtext array"
@@ -2089,7 +2398,7 @@ func TestOnRawMessage_RichTextReplyFlagWithoutRepliedMsgUsesRichTextBody(t *test
 	if got == nil {
 		t.Fatal("handler was not called for richText message with isReplyMsg but no repliedMsg")
 	}
-	if strings.HasPrefix(got.Content, "引用: ") {
+	if strings.HasPrefix(got.Content, "引用") {
 		t.Errorf("message content = %q, must not carry the quote prefix when repliedMsg is absent", got.Content)
 	}
 	want := "from richtext array"
