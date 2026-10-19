@@ -1768,6 +1768,22 @@ func TestOnRawMessage_RichTextWithoutIsReplyMsgUsesRichTextBody(t *testing.T) {
 	}
 }
 
+// TestRepliedMessage_MetadataFields verifies that msgId and senderId from the
+// quoted message payload survive JSON unmarshalling.
+func TestRepliedMessage_MetadataFields(t *testing.T) {
+	var msg repliedMessage
+	raw := `{"msgId":"msg-9","senderId":"user-7","msgType":"picture","content":{"downloadCode":"dc-1"}}`
+	if err := json.Unmarshal([]byte(raw), &msg); err != nil {
+		t.Fatal(err)
+	}
+	if msg.MsgID != "msg-9" {
+		t.Errorf("MsgID = %q, want msg-9", msg.MsgID)
+	}
+	if msg.SenderID != "user-7" {
+		t.Errorf("SenderID = %q, want user-7", msg.SenderID)
+	}
+}
+
 // TestOnRawMessage_RichTextReplyFlagWithoutRepliedMsgUsesRichTextBody covers
 // the second, half-boundary case: isReplyMsg is true but the repliedMsg field
 // is missing. This must not panic and must not be treated as a quoted message.
