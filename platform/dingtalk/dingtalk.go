@@ -611,6 +611,29 @@ func (p *Platform) downloadImage(downloadCode string, robotCodes ...string) (cor
 	return core.ImageAttachment{MimeType: mimeType, Data: imgBytes}, nil
 }
 
+// downloadQuotedImage downloads the picture referenced by a quoted message and
+// returns it as an attachment. Callers should log failures and keep the
+// placeholder text instead of dropping the whole quoted message.
+func (p *Platform) downloadQuotedImage(msg *repliedMessage, robotCode string) (*core.ImageAttachment, error) {
+	if msg == nil {
+		return nil, nil
+	}
+	var payload struct {
+		DownloadCode string `json:"downloadCode"`
+	}
+	if err := json.Unmarshal(msg.Content, &payload); err != nil {
+		return nil, err
+	}
+	if payload.DownloadCode == "" {
+		return nil, fmt.Errorf("missing downloadCode")
+	}
+	img, err := p.downloadImage(payload.DownloadCode, robotCode)
+	if err != nil {
+		return nil, err
+	}
+	return &img, nil
+}
+
 // handleFileMessage downloads a file attachment (msgtype=file) and dispatches
 // it to the engine as a core.FileAttachment so the agent can read its contents.
 // Mirrors handleImageMessage but uses a larger size cap (50 MiB) and preserves

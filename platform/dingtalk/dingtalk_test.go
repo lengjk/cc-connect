@@ -1338,6 +1338,66 @@ func TestHandleFileMessage_BuildsFileAttachmentWithName(t *testing.T) {
 	}
 }
 
+func TestDownloadQuotedImage(t *testing.T) {
+	const imageBody = "png-bytes"
+
+	imageSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write([]byte(imageBody))
+	}))
+	defer imageSrv.Close()
+
+	t.Run("downloads picture with robot override", func(t *testing.T) {
+		rt := &dingtalkDownloadRT{
+			accessToken: "tok-quoted-image",
+			downloadURL: imageSrv.URL,
+		}
+		p := &Platform{
+			clientID:     "cid",
+			clientSecret: "csec",
+			robotCode:    "robot-1",
+			httpClient:   &http.Client{Transport: rt},
+		}
+
+		raw := `{"downloadCode":"dc-1"}`
+		img, err := p.downloadQuotedImage(&repliedMessage{MsgType: "picture", Content: json.RawMessage(raw)}, "robot-quoted")
+		if err != nil {
+			t.Fatalf("downloadQuotedImage() error = %v", err)
+		}
+		if img == nil {
+			t.Fatal("expected image attachment, got nil")
+		}
+		if string(img.Data) != imageBody {
+			t.Errorf("image data = %q, want %q", img.Data, imageBody)
+		}
+		if img.MimeType != "image/png" {
+			t.Errorf("MimeType = %q, want image/png", img.MimeType)
+		}
+		if rt.requestRobotCode != "robot-quoted" {
+			t.Errorf("request robotCode = %q, want robot-quoted", rt.requestRobotCode)
+		}
+		if len(rt.requestDownloadCodes) != 1 || rt.requestDownloadCodes[0] != "dc-1" {
+			t.Errorf("download codes = %v, want [dc-1]", rt.requestDownloadCodes)
+		}
+	})
+
+	t.Run("nil message returns nil", func(t *testing.T) {
+		p := &Platform{}
+		img, err := p.downloadQuotedImage(nil, "")
+		if err != nil || img != nil {
+			t.Fatalf("downloadQuotedImage(nil) = (%v, %v), want (nil, nil)", img, err)
+		}
+	})
+
+	t.Run("missing downloadCode returns error", func(t *testing.T) {
+		p := &Platform{}
+		_, err := p.downloadQuotedImage(&repliedMessage{MsgType: "picture", Content: json.RawMessage(`{}`)}, "")
+		if err == nil {
+			t.Fatal("expected error for missing downloadCode")
+		}
+	})
+}
+
 // dingtalkDownloadRT mocks /v1.0/oauth2/accessToken and
 // /v1.0/robot/messageFiles/download. The latter returns downloadURL pointing
 // to a test server that serves the actual attachment body.
