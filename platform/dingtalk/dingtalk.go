@@ -1678,7 +1678,7 @@ func (p *Platform) collectQuotedContent(msg *repliedMessage, robotCode string) q
 
 	switch msg.MsgType {
 	case "text":
-		result.Text = p.extractQuotedTextMessageText(msg.Content)
+		result.Text = truncateQuotedText(p.extractQuotedTextMessageText(msg.Content), maxQuotedMessageRunes)
 	case "interactiveCard":
 		result.Text = p.extractInteractiveCardQuotedText(msg.Content)
 	case "picture", "image":
@@ -1728,6 +1728,7 @@ func (p *Platform) collectQuotedContent(msg *repliedMessage, robotCode string) q
 	case "richText":
 		var mounted []bool
 		result.Text, result.Images, mounted = p.collectQuotedRichText(msg.Content, robotCode)
+		result.Text = truncateQuotedText(result.Text, maxQuotedMessageRunes)
 		result.Occurrences["图"] = mounted
 	default:
 		result.Text = p.quotedPlaceholder(msg)
@@ -2032,6 +2033,40 @@ func decodeJSONObjectOrArray(s string) (any, bool) {
 		return nil, false
 	}
 	return decoded, true
+}
+
+// quotedPlaceholderTokens are the attachment placeholders that truncation
+// must never split in half.
+var quotedPlaceholderTokens = []string{"[图]", "[文件]", "[语音]", "[视频]"}
+
+// truncateQuotedText caps s at maxRunes runes. If the cut would land inside an
+// attachment placeholder such as "[图]", the text is cut before that
+// placeholder instead, so the result never ends with a partial placeholder.
+// Unlike normalizeQuotedMessageText, no ellipsis is appended, so the returned
+// text is always at most maxRunes runes long.
+func truncateQuotedText(s string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return ""
+	}
+	runes := []rune(s)
+	if len(runes) <= maxRunes {
+		return s
+	}
+
+	cut := maxRunes
+	for _, token := range quotedPlaceholderTokens {
+		placeholder := []rune(token)
+		for i := 0; i+len(placeholder) <= len(runes); i++ {
+			if string(runes[i:i+len(placeholder)]) != token {
+				continue
+			}
+			if i < cut && cut < i+len(placeholder) {
+				cut = i
+			}
+			i += len(placeholder) - 1
+		}
+	}
+	return string(runes[:cut])
 }
 
 func normalizeQuotedMessageText(s string) string {

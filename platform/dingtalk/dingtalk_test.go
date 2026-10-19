@@ -755,6 +755,78 @@ func TestNumberPlaceholders_EachTypeIndependent(t *testing.T) {
 	}
 }
 
+func TestTruncateQuotedText(t *testing.T) {
+	t.Run("long text is capped at max runes", func(t *testing.T) {
+		in := strings.Repeat("长", maxQuotedMessageRunes+500)
+		got := truncateQuotedText(in, maxQuotedMessageRunes)
+		if n := len([]rune(got)); n > maxQuotedMessageRunes {
+			t.Errorf("rune count = %d, want <= %d", n, maxQuotedMessageRunes)
+		}
+	})
+
+	t.Run("cut inside placeholder backs off to its start", func(t *testing.T) {
+		in := strings.Repeat("a", maxQuotedMessageRunes-1) + "[图]" + strings.Repeat("b", 10)
+		got := truncateQuotedText(in, maxQuotedMessageRunes)
+		want := strings.Repeat("a", maxQuotedMessageRunes-1)
+		if got != want {
+			t.Errorf("got %q, want text cut before the placeholder", got)
+		}
+		if strings.Contains(got, "[") {
+			t.Errorf("got %q, want no partial placeholder", got)
+		}
+	})
+
+	t.Run("cut at placeholder end keeps it intact", func(t *testing.T) {
+		in := strings.Repeat("a", maxQuotedMessageRunes-3) + "[图]" + strings.Repeat("b", 10)
+		got := truncateQuotedText(in, maxQuotedMessageRunes)
+		want := strings.Repeat("a", maxQuotedMessageRunes-3) + "[图]"
+		if got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	})
+
+	t.Run("short text is unchanged", func(t *testing.T) {
+		in := "短文 [图]"
+		if got := truncateQuotedText(in, maxQuotedMessageRunes); got != in {
+			t.Errorf("got %q, want %q", got, in)
+		}
+	})
+}
+
+func TestCollectQuotedContent_TruncatesTextAndRichText(t *testing.T) {
+	const overLimit = maxQuotedMessageRunes + 100
+	longText := strings.Repeat("字", overLimit)
+	p := &Platform{}
+
+	t.Run("text", func(t *testing.T) {
+		content, err := json.Marshal(repliedTextContent{Text: longText})
+		if err != nil {
+			t.Fatalf("marshal content: %v", err)
+		}
+		got := p.collectQuotedContent(&repliedMessage{MsgType: "text", Content: content}, "")
+		if n := len([]rune(got.Text)); n > maxQuotedMessageRunes {
+			t.Errorf("rune count = %d, want <= %d", n, maxQuotedMessageRunes)
+		}
+	})
+
+	t.Run("richText", func(t *testing.T) {
+		content := json.RawMessage(`{"richText":[{"text":` + mustMarshalString(t, longText) + `}]}`)
+		got := p.collectQuotedContent(&repliedMessage{MsgType: "richText", Content: content}, "")
+		if n := len([]rune(got.Text)); n > maxQuotedMessageRunes {
+			t.Errorf("rune count = %d, want <= %d", n, maxQuotedMessageRunes)
+		}
+	})
+}
+
+func mustMarshalString(t *testing.T, s string) string {
+	t.Helper()
+	encoded, err := json.Marshal(s)
+	if err != nil {
+		t.Fatalf("marshal string: %v", err)
+	}
+	return string(encoded)
+}
+
 func TestBuildAttachmentNote(t *testing.T) {
 	got := buildAttachmentNote(map[string]int{"图": 1}, map[string]int{"图": 1, "文件": 1})
 	want := "（含 2 张图片、1 个文件：[图1] 来自引用；[图2][文件1] 来自本条）"
@@ -1919,6 +1991,63 @@ func TestQuotedFile(t *testing.T) {
 			t.Fatal("expected error for invalid JSON")
 		}
 	})
+}
+
+func TestOnRawMessage_QuotedFileRendersNumberedPlaceholder(t *testing.T) {
+	const fileBody = "pdf-bytes"
+	const fileName = "制度.pdf"
+
+	fileSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/pdf")
+		_, _ = w.Write([]byte(fileBody))
+	}))
+	defer fileSrv.Close()
+
+	rt := &dingtalkDownloadRT{
+		accessToken: "tok-quoted-file-e2e",
+		downloadURL: fileSrv.URL,
+	}
+
+	var got *core.Message
+	p := &Platform{
+		clientID:     "cid",
+		clientSecret: "csec",
+		robotCode:    "robot-1",
+		httpClient:   &http.Client{Transport: rt},
+		handler: func(_ core.Platform, msg *core.Message) {
+			got = msg
+		},
+	}
+
+	p.onRawMessage(`{
+		"msgtype": "text",
+		"msgId": "msg-quoted-file-1",
+		"conversationType": "1",
+		"conversationId": "conv-1",
+		"senderStaffId": "user-1",
+		"senderNick": "Alice",
+		"sessionWebhook": "https://example.invalid/webhook",
+		"text": {
+			"content": "继续",
+			"isReplyMsg": true,
+			"repliedMsg": {
+				"msgId": "q-file",
+				"msgType": "file",
+				"content": {"downloadCode": "dc-quoted-file", "fileName": "制度.pdf"}
+			}
+		}
+	}`)
+
+	if got == nil {
+		t.Fatal("handler was not called")
+	}
+	want := "引用 (msgId=q-file, type=file): [文件1] 制度.pdf\n\n继续\n\n（含 1 个文件：[文件1] 来自引用）"
+	if got.Content != want {
+		t.Errorf("Content = %q, want %q", got.Content, want)
+	}
+	if len(got.Files) != 1 || got.Files[0].FileName != fileName {
+		t.Fatalf("Files = %+v, want one file named %q", got.Files, fileName)
+	}
 }
 
 func TestQuotedAudio(t *testing.T) {
