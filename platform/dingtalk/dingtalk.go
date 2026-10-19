@@ -1518,6 +1518,27 @@ func (p *Platform) formatReplyContent(richText *richTextContent, fallback string
 	return fmt.Sprintf("引用: \"%s\"\n\n%s", quotedText, content)
 }
 
+func (p *Platform) formatQuotedLine(msg *repliedMessage, quotedText string) string {
+	if msg == nil {
+		return ""
+	}
+	var meta []string
+	if msg.MsgID != "" {
+		meta = append(meta, "msgId="+msg.MsgID)
+	}
+	if msg.SenderID != "" {
+		meta = append(meta, "senderId="+msg.SenderID)
+	}
+	if msg.MsgType != "" {
+		meta = append(meta, "type="+msg.MsgType)
+	}
+	prefix := "引用"
+	if len(meta) > 0 {
+		prefix = "引用 (" + strings.Join(meta, ", ") + ")"
+	}
+	return fmt.Sprintf("%s: \"%s\"", prefix, quotedText)
+}
+
 func (p *Platform) extractQuotedMessageText(msg *repliedMessage) string {
 	if msg == nil {
 		return ""

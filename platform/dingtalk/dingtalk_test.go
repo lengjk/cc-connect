@@ -648,6 +648,35 @@ func TestFormatReplyContent_EmptyQuotedText(t *testing.T) {
 	}
 }
 
+func TestFormatQuotedLine_WithMetadata(t *testing.T) {
+	p := &Platform{}
+	got := p.formatQuotedLine(&repliedMessage{MsgID: "m1", SenderID: "u1", MsgType: "text"}, `原文`)
+	want := `引用 (msgId=m1, senderId=u1, type=text): "原文"`
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestFormatQuotedLine_OmitsMissingFields(t *testing.T) {
+	p := &Platform{}
+	got := p.formatQuotedLine(&repliedMessage{MsgType: "text"}, `原文`)
+	want := `引用 (type=text): "原文"`
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestFormatQuotedLine_EmptyTextKeepsLine(t *testing.T) {
+	p := &Platform{}
+	got := p.formatQuotedLine(&repliedMessage{MsgID: "m2", MsgType: "picture"}, "[图]")
+	if got == "" {
+		t.Fatal("empty quoted text must still produce a quote line")
+	}
+	if !strings.Contains(got, "type=picture") {
+		t.Errorf("missing type in %q", got)
+	}
+}
+
 // ──────────────────────────────────────────────────────────────
 // Proactive routing tests
 // ──────────────────────────────────────────────────────────────
