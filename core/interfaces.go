@@ -390,6 +390,16 @@ type AgentSession interface {
 	Close() error
 }
 
+// MidTurnSender is implemented by agent sessions that can accept a user
+// message while a turn is still running. Agents decide where the message
+// lands: Claude Code injects it at the next tool boundary within the same turn
+// instead of waiting for the turn to finish.
+//
+// Sessions that do not implement it keep the queue-until-next-turn behaviour.
+type MidTurnSender interface {
+	SendMidTurn(prompt string, messageID string, images []ImageAttachment, files []FileAttachment) error
+}
+
 // PermissionResult represents the user's decision on a permission request.
 type PermissionResult struct {
 	Behavior     string         `json:"behavior"`               // "allow" or "deny"

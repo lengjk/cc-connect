@@ -420,9 +420,14 @@ type Engine struct {
 	agentSessionIdleTimeoutNanos atomic.Int64
 	agentSessionIdleSeq          atomic.Uint64
 	maxQueuedMessages            int
-	dirHistory                   *DirHistory
-	baseWorkDir                  string
-	projectState                 *ProjectStateStore
+	// midTurnAppend injects a same-sender message into the running turn
+	// (agent sessions implementing MidTurnSender) instead of queueing it
+	// until the turn ends. Off by default; requires a CLI that understands
+	// the "priority" field on user messages.
+	midTurnAppend bool
+	dirHistory    *DirHistory
+	baseWorkDir   string
+	projectState  *ProjectStateStore
 
 	// Auto-compress settings
 	autoCompressEnabled   bool
@@ -556,10 +561,14 @@ type interactiveState struct {
 	// busySession is the core.Session whose busy lock guards the in-flight
 	// turn. Set by getOrCreateInteractiveStateWith so /stop can release the
 	// lock after tearing the turn down (#1830).
-	busySession              *Session
-	platform                 Platform
-	replyCtx                 any
-	currentMessageID         string
+	busySession      *Session
+	platform         Platform
+	replyCtx         any
+	currentMessageID string
+	// currentUserID is the sender of the in-flight turn. Mid-turn append is
+	// only allowed for the same sender: another member's message would
+	// otherwise be answered into this turn's reply context, which is wrong.
+	currentUserID            string
 	lastRecallProbeMessageID string
 	lastRecallProbeAt        time.Time
 	recallProbeInFlight      bool
@@ -1426,6 +1435,13 @@ func (e *Engine) SetMaxQueuedMessages(n int) {
 	if n > 0 {
 		e.maxQueuedMessages = n
 	}
+}
+
+// SetMidTurnAppend enables or disables appending a message from the same
+// sender into the running turn. When disabled (default), messages that
+// arrive while a session is busy are queued until the turn ends.
+func (e *Engine) SetMidTurnAppend(enabled bool) {
+	e.midTurnAppend = enabled
 }
 
 func (e *Engine) SetRelayManager(rm *RelayManager) {
@@ -3402,11 +3418,18 @@ func (e *Engine) queueMessageForBusySession(p Platform, msg *Message, interactiv
 		return false
 	}
 
-	// Only queue metadata — do NOT send to agent stdin yet.
-	// The agent CLI may treat a mid-turn stdin message as part of the
-	// current turn, causing the event loop to hang waiting for a second
-	// EventResult that never arrives. Instead, the event loop sends the
-	// message after the current turn's EventResult is received.
+	// Same-sender messages may be appended to the running turn instead of
+	// waiting for it to finish. Falls through to queueing when disabled,
+	// unsupported by the agent, or sent by someone else.
+	if e.appendToRunningTurnLocked(state, p, msg) {
+		return true
+	}
+
+	// Only queue metadata — do NOT send to agent stdin here. Mid-turn
+	// injection is attempted above (appendToRunningTurnLocked) when the
+	// feature is enabled; otherwise the event loop sends the message after
+	// the current turn's EventResult is received so it never waits for a
+	// second EventResult.
 	if e.isStaleUserMessageLocked(state, msg.UserMessageTimeMs) {
 		snap := userMessageWatermarkSnapshotLocked(state)
 		e.logStaleUserMessageDropped("reject_before_queue", msg, interactiveKey, snap)
@@ -3460,6 +3483,49 @@ func (e *Engine) queueMessageForBusySession(p Platform, msg *Message, interactiv
 		"queue_depth", queueDepth,
 	)
 	e.reply(p, msg.ReplyCtx, e.i18n.T(MsgMessageQueued))
+	return true
+}
+
+// appendToRunningTurnLocked hands msg to the running agent turn when every
+// precondition holds: the feature is enabled, the agent session supports
+// mid-turn sends, the message is a plain prompt (not a slash command), and it
+// comes from the same sender that started the turn. state.mu must be held.
+// Returns true when the message was delivered and must not be queued.
+func (e *Engine) appendToRunningTurnLocked(state *interactiveState, p Platform, msg *Message) bool {
+	if !e.midTurnAppend || state.agentSession == nil {
+		return false
+	}
+	sender, ok := state.agentSession.(MidTurnSender)
+	if !ok {
+		return false
+	}
+	// Another member's message must never be folded into this turn: the reply
+	// would go to the current turn's reply context, not to them.
+	if state.currentUserID == "" || msg.UserID != state.currentUserID {
+		return false
+	}
+	if strings.HasPrefix(strings.TrimSpace(msg.Content), "/") {
+		return false
+	}
+	prompt := e.buildSenderPrompt(msg.Content, msg.UserID, msg.UserName, msg.Platform, msg.SessionKey, msg.ChannelKey)
+	if err := sender.SendMidTurn(prompt, msg.MessageID, msg.Images, msg.Files); err != nil {
+		slog.Warn("midturn append failed; falling back to queue",
+			"session", msg.SessionKey,
+			"msg_id", msg.MessageID,
+			"error", err,
+		)
+		return false
+	}
+	if state.busySession != nil {
+		state.busySession.TouchUserActivity()
+	}
+	runMessageAccepted(msg)
+	slog.Info("message appended to running turn",
+		"session", msg.SessionKey,
+		"user", msg.UserName,
+		"msg_id", msg.MessageID,
+	)
+	e.reply(p, msg.ReplyCtx, e.i18n.T(MsgMidTurnAppended))
 	return true
 }
 
@@ -3990,6 +4056,7 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 	state.platform = p
 	state.replyCtx = msg.ReplyCtx
 	state.currentMessageID = msg.MessageID
+	state.currentUserID = msg.UserID
 	state.currentTurnUserMessageTimeMs = msg.UserMessageTimeMs
 	state.mu.Unlock()
 	stopRecallMonitor := e.startMessageRecallMonitor(interactiveKey)

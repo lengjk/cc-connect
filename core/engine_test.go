@@ -16572,3 +16572,171 @@ func TestProcessInteractiveEvents_StreamingCard_BareNoReply_Suppressed(t *testin
 		t.Fatalf("silent reply leaked NO_REPLY into the streaming card: %q", card.finalContent())
 	}
 }
+
+// --- Mid-turn append ---
+
+type midTurnTestSession struct {
+	controllableAgentSession
+	mu         sync.Mutex
+	midPrompts []string
+	sent       []string
+}
+
+func (s *midTurnTestSession) Send(prompt string, _ string, _ []ImageAttachment, _ []FileAttachment) error {
+	s.mu.Lock()
+	s.sent = append(s.sent, prompt)
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *midTurnTestSession) SendMidTurn(prompt string, _ string, _ []ImageAttachment, _ []FileAttachment) error {
+	s.mu.Lock()
+	s.midPrompts = append(s.midPrompts, prompt)
+	s.mu.Unlock()
+	return nil
+}
+
+func newMidTurnTestSession(id string) *midTurnTestSession {
+	return &midTurnTestSession{
+		controllableAgentSession: controllableAgentSession{
+			sessionID: id,
+			alive:     true,
+			events:    make(chan Event, 16),
+			closed:    make(chan struct{}),
+		},
+	}
+}
+
+func newMidTurnTestEngine(sess AgentSession) *Engine {
+	p := &stubPlatformEngine{n: "test"}
+	e := NewEngine("test", &controllableAgent{nextSession: sess}, []Platform{p}, "", LangEnglish)
+	return e
+}
+
+// sameSenderAppendState wires an interactive state whose in-flight turn was
+// started by userID.
+func sameSenderAppendState(e *Engine, key string, sess AgentSession, p Platform, userID string) *interactiveState {
+	state := &interactiveState{
+		agentSession:  sess,
+		platform:      p,
+		replyCtx:      "ctx",
+		currentUserID: userID,
+	}
+	e.interactiveMu.Lock()
+	e.interactiveStates[key] = state
+	e.interactiveMu.Unlock()
+	return state
+}
+
+func TestMidTurnAppend_SameSenderInjectsInsteadOfQueueing(t *testing.T) {
+	sess := newMidTurnTestSession("mt-1")
+	e := newMidTurnTestEngine(sess)
+	e.SetMidTurnAppend(true)
+	p := &stubPlatformEngine{n: "test"}
+	key := "test:midturn-same"
+	state := sameSenderAppendState(e, key, sess, p, "u1")
+
+	msg := &Message{SessionKey: key, UserID: "u1", Content: "再补充一句", ReplyCtx: "ctx-2"}
+	if ok := e.queueMessageForBusySession(p, msg, key); !ok {
+		t.Fatal("expected the message to be handled")
+	}
+
+	sess.mu.Lock()
+	got := append([]string(nil), sess.midPrompts...)
+	sess.mu.Unlock()
+	if len(got) != 1 || !strings.Contains(got[0], "再补充一句") {
+		t.Fatalf("SendMidTurn prompts = %v, want one carrying the message", got)
+	}
+
+	state.mu.Lock()
+	queued := len(state.pendingMessages)
+	state.mu.Unlock()
+	if queued != 0 {
+		t.Fatalf("pendingMessages = %d, want 0 (message was appended, not queued)", queued)
+	}
+
+	if sent := p.getSent(); len(sent) == 0 {
+		t.Error("expected an ack reply for the appended message")
+	}
+}
+
+func TestMidTurnAppend_OtherSenderStillQueues(t *testing.T) {
+	sess := newMidTurnTestSession("mt-2")
+	e := newMidTurnTestEngine(sess)
+	e.SetMidTurnAppend(true)
+	p := &stubPlatformEngine{n: "test"}
+	key := "test:midturn-other"
+	state := sameSenderAppendState(e, key, sess, p, "u1")
+
+	msg := &Message{SessionKey: key, UserID: "u2", Content: "我是另一个人", ReplyCtx: "ctx-2"}
+	if ok := e.queueMessageForBusySession(p, msg, key); !ok {
+		t.Fatal("expected the message to be handled")
+	}
+
+	sess.mu.Lock()
+	mid := len(sess.midPrompts)
+	sess.mu.Unlock()
+	if mid != 0 {
+		t.Fatalf("SendMidTurn called %d times for a different sender, want 0", mid)
+	}
+	state.mu.Lock()
+	queued := len(state.pendingMessages)
+	state.mu.Unlock()
+	if queued != 1 {
+		t.Fatalf("pendingMessages = %d, want 1", queued)
+	}
+}
+
+func TestMidTurnAppend_DisabledKeepsQueueing(t *testing.T) {
+	sess := newMidTurnTestSession("mt-3")
+	e := newMidTurnTestEngine(sess)
+	// Default is off.
+	p := &stubPlatformEngine{n: "test"}
+	key := "test:midturn-off"
+	state := sameSenderAppendState(e, key, sess, p, "u1")
+
+	msg := &Message{SessionKey: key, UserID: "u1", Content: "追加", ReplyCtx: "ctx-2"}
+	if ok := e.queueMessageForBusySession(p, msg, key); !ok {
+		t.Fatal("expected the message to be handled")
+	}
+
+	sess.mu.Lock()
+	mid := len(sess.midPrompts)
+	sess.mu.Unlock()
+	if mid != 0 {
+		t.Fatalf("SendMidTurn called while disabled, want 0")
+	}
+	state.mu.Lock()
+	queued := len(state.pendingMessages)
+	state.mu.Unlock()
+	if queued != 1 {
+		t.Fatalf("pendingMessages = %d, want 1", queued)
+	}
+}
+
+func TestMidTurnAppend_SlashCommandStillQueues(t *testing.T) {
+	sess := newMidTurnTestSession("mt-4")
+	e := newMidTurnTestEngine(sess)
+	e.SetMidTurnAppend(true)
+	p := &stubPlatformEngine{n: "test"}
+	key := "test:midturn-cmd"
+	state := sameSenderAppendState(e, key, sess, p, "u1")
+
+	msg := &Message{SessionKey: key, UserID: "u1", Content: "/compact", ReplyCtx: "ctx-2"}
+	if ok := e.queueMessageForBusySession(p, msg, key); !ok {
+		t.Fatal("expected the message to be handled")
+	}
+
+	sess.mu.Lock()
+	mid := len(sess.midPrompts)
+	sess.mu.Unlock()
+	if mid != 0 {
+		t.Fatalf("SendMidTurn called for a slash command, want 0")
+	}
+	state.mu.Lock()
+	queued := len(state.pendingMessages)
+	state.mu.Unlock()
+	if queued != 1 {
+		t.Fatalf("pendingMessages = %d, want 1", queued)
+	}
+}
