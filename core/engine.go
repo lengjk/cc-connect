@@ -443,6 +443,9 @@ type Engine struct {
 	// processInteractiveEvents.
 	autoCompressAllowHeuristic bool
 	resetOnIdle                time.Duration
+	// resetOnIdleNotify controls the "auto-reset after idle" chat notice.
+	// nil means notify (default); a non-nil false silences the notice.
+	resetOnIdleNotify *bool
 
 	// Reply footer composition flags. The footer renders up to two lines:
 	//   line 1 — model · [effort ·] out/in/cw/cr · ctx%   (gated by showContextIndicator)
@@ -984,6 +987,16 @@ func (e *Engine) SetResetOnIdle(d time.Duration) {
 		return
 	}
 	e.resetOnIdle = d
+}
+
+// SetResetOnIdleNotify controls whether the auto-reset notice is sent to the
+// chat. nil (the default) notifies; an explicit false silences it.
+func (e *Engine) SetResetOnIdleNotify(notify *bool) {
+	e.resetOnIdleNotify = notify
+}
+
+func (e *Engine) resetOnIdleNotifies() bool {
+	return e.resetOnIdleNotify == nil || *e.resetOnIdleNotify
 }
 
 // SetAgentSessionIdleTimeout 配置单轮正常结束后的 live agent 空闲关闭时间。
@@ -3350,10 +3363,11 @@ func (e *Engine) maybeAutoResetSessionOnIdle(p Platform, msg *Message, sessions 
 	hasAgent := hasState && state != nil && state.agentSession != nil && state.agentSession.Alive()
 	e.interactiveMu.Unlock()
 
-	if hasAgent {
+	if hasAgent && e.resetOnIdleNotifies() {
 		// Notify the user before the potentially long close. The close
 		// returns as soon as the process exits (usually seconds), but
-		// Stop hooks can take up to 120s.
+		// Stop hooks can take up to 120s. Suppressed together with the
+		// auto-reset notice when reset_on_idle_notify = false.
 		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgSessionClosingGraceful))
 	}
 
@@ -3374,7 +3388,9 @@ func (e *Engine) maybeAutoResetSessionOnIdle(p Platform, msg *Message, sessions 
 	e.cleanupInteractiveState(interactiveKey)
 	session.UnlockWithoutUpdate(lockGen)
 
-	e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgSessionAutoResetIdle, int(e.resetOnIdle/time.Minute)))
+	if e.resetOnIdleNotifies() {
+		e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgSessionAutoResetIdle, int(e.resetOnIdle/time.Minute)))
+	}
 	return newSession, newGen
 }
 

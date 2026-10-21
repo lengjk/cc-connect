@@ -16572,3 +16572,20 @@ func TestProcessInteractiveEvents_StreamingCard_BareNoReply_Suppressed(t *testin
 		t.Fatalf("silent reply leaked NO_REPLY into the streaming card: %q", card.finalContent())
 	}
 }
+
+func TestResetOnIdleNotifies(t *testing.T) {
+	e := &Engine{}
+	if !e.resetOnIdleNotifies() {
+		t.Error("default should notify")
+	}
+	no := false
+	e.SetResetOnIdleNotify(&no)
+	if e.resetOnIdleNotifies() {
+		t.Error("explicit false should silence the notice")
+	}
+	yes := true
+	e.SetResetOnIdleNotify(&yes)
+	if !e.resetOnIdleNotifies() {
+		t.Error("explicit true should notify")
+	}
+}
