@@ -255,10 +255,6 @@ func (p *Platform) onRawMessage(rawJSON string) {
 	if err := json.Unmarshal([]byte(rawJSON), &envelope); err != nil {
 		slog.Warn("dingtalk: failed to parse rich text content", "error", err)
 	}
-	if envelope.Text.RepliedMsg != nil {
-		slog.Debug("dingtalk: repliedMsg raw", "json", string(envelope.Text.RepliedMsg.Content), "msg_id", envelope.Text.RepliedMsg.MsgID, "sender_id", envelope.Text.RepliedMsg.SenderID)
-	}
-
 	p.onMessage(&data, &envelope.Text, envelope.RobotCode)
 }
 
