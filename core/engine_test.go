@@ -16572,3 +16572,96 @@ func TestProcessInteractiveEvents_StreamingCard_BareNoReply_Suppressed(t *testin
 		t.Fatalf("silent reply leaked NO_REPLY into the streaming card: %q", card.finalContent())
 	}
 }
+func TestResolveMessageContent_DropEmptyMessages(t *testing.T) {
+	e := NewEngine("test", &controllableAgent{}, nil, "", LangEnglish)
+
+	// Default: empty messages are dropped.
+	if _, keep := e.resolveMessageContent("", &Message{}); keep {
+		t.Error("default should drop an empty message")
+	}
+
+	// Explicit false: keep the turn. With no placeholder configured there is
+	// no built-in text, so the prompt stays empty.
+	no := false
+	e.SetDropEmptyMessages(&no)
+	got, keep := e.resolveMessageContent("", &Message{})
+	if !keep {
+		t.Fatal("explicit false should keep an empty message")
+	}
+	if got != "" {
+		t.Errorf("no built-in text expected, got %q", got)
+	}
+
+	// Attachments always keep the message, regardless of the setting.
+	if _, keep := e.resolveMessageContent("", &Message{Images: []ImageAttachment{{}}}); !keep {
+		t.Error("a message with images must never be dropped")
+	}
+
+	// Non-empty text always passes through untouched.
+	if got, keep := e.resolveMessageContent("hello", &Message{}); !keep || got != "hello" {
+		t.Errorf("content = %q, keep = %v; want hello, true", got, keep)
+	}
+}
+
+func TestResolveMessageContent_CustomPlaceholder(t *testing.T) {
+	e := NewEngine("test", &controllableAgent{}, nil, "", LangEnglish)
+	no := false
+	e.SetDropEmptyMessages(&no)
+
+	e.SetEmptyMessagePlaceholder("自定义占位提示")
+	got, keep := e.resolveMessageContent("", &Message{})
+	if !keep || got != "自定义占位提示" {
+		t.Errorf("content = %q, keep = %v; want 自定义占位提示, true", got, keep)
+	}
+
+	// No built-in text: a blank override yields an empty prompt, but the
+	// message is still kept.
+	e.SetEmptyMessagePlaceholder("   ")
+	got, keep = e.resolveMessageContent("", &Message{})
+	if !keep || got != "" {
+		t.Errorf("blank override should yield no text, got %q keep=%v", got, keep)
+	}
+}
+
+func TestResolveMessageContent_PlaceholderFile(t *testing.T) {
+	e := NewEngine("test", &controllableAgent{}, nil, "", LangEnglish)
+	no := false
+	e.SetDropEmptyMessages(&no)
+	e.SetEmptyMessagePlaceholder("inline")
+
+	path := filepath.Join(t.TempDir(), "placeholder.txt")
+	if err := os.WriteFile(path, []byte("  来自文件  \n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.SetEmptyMessagePlaceholderFile(path)
+	got, keep := e.resolveMessageContent("", &Message{})
+	if !keep || got != "来自文件" {
+		t.Errorf("content = %q, keep = %v; want 来自文件, true", got, keep)
+	}
+
+	// A missing file falls back to the inline text.
+	e.SetEmptyMessagePlaceholderFile(filepath.Join(t.TempDir(), "missing.txt"))
+	got, keep = e.resolveMessageContent("", &Message{})
+	if !keep || got != "inline" {
+		t.Errorf("missing file should fall back to inline text, got %q keep=%v", got, keep)
+	}
+}
+
+func TestResolveMessageContent_PlaceholderVariables(t *testing.T) {
+	e := NewEngine("test", &controllableAgent{}, nil, "", LangEnglish)
+	no := false
+	e.SetDropEmptyMessages(&no)
+	e.SetEmptyMessagePlaceholder("群={{chat_name}} 会话={{channel}} 用户={{user_name}}")
+	got, keep := e.resolveMessageContent("", &Message{
+		ChatName:   "客服群",
+		ChannelKey: "cid123",
+		UserName:   "张三",
+	})
+	if !keep {
+		t.Fatal("expected the message to be kept")
+	}
+	want := "群=客服群 会话=cid123 用户=张三"
+	if got != want {
+		t.Errorf("content = %q, want %q", got, want)
+	}
+}

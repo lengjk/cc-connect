@@ -230,6 +230,33 @@ var topLevelCommandHandlers = map[string]func([]string){
 	"web":       runWeb,
 }
 
+// resolveDropEmptyMessages returns the effective drop-empty-messages setting.
+// A project-level value overrides the process-wide default; nil means drop.
+func resolveDropEmptyMessages(proj *config.ProjectConfig, global *bool) *bool {
+	if proj != nil && proj.DropEmptyMessages != nil {
+		return proj.DropEmptyMessages
+	}
+	return global
+}
+
+// resolveEmptyMessagePlaceholder returns the effective placeholder text and
+// file path. Project-level settings take precedence as a pair, so a project
+// that sets inline text is not overridden by a global file: project file >
+// project inline text > global file > global inline text.
+func resolveEmptyMessagePlaceholder(proj *config.ProjectConfig, cfg *config.Config) (text, file string) {
+	if proj != nil {
+		if f := strings.TrimSpace(proj.EmptyMessagePlaceholderFile); f != "" {
+			return "", f
+		}
+		if t := strings.TrimSpace(proj.EmptyMessagePlaceholder); t != "" {
+			return proj.EmptyMessagePlaceholder, ""
+		}
+	}
+	if cfg == nil {
+		return "", ""
+	}
+	return cfg.EmptyMessagePlaceholder, cfg.EmptyMessagePlaceholderFile
+}
 func main() {
 	// Agy hooks require stdout to contain only the final JSON decision. Handle
 	// this internal command before update checks, logging, or normal CLI setup.
@@ -716,6 +743,10 @@ func main() {
 		}
 		resetIdle, defaulted := resolveResetOnIdle(proj.ResetOnIdleMins)
 		engine.SetResetOnIdle(resetIdle)
+		engine.SetDropEmptyMessages(resolveDropEmptyMessages(&proj, cfg.DropEmptyMessages))
+		placeholderText, placeholderFile := resolveEmptyMessagePlaceholder(&proj, cfg)
+		engine.SetEmptyMessagePlaceholder(placeholderText)
+		engine.SetEmptyMessagePlaceholderFile(placeholderFile)
 		if defaulted {
 			slog.Info("project: reset_on_idle_mins not set, applying default — set reset_on_idle_mins = 0 to opt out, see docs/usage.md",
 				"project", proj.Name, "default_minutes", defaultResetOnIdleMins)
@@ -1819,6 +1850,10 @@ func reloadConfig(configPath, projName string, engine *core.Engine) (*core.Confi
 	}
 	resetIdle, defaulted := resolveResetOnIdle(proj.ResetOnIdleMins)
 	engine.SetResetOnIdle(resetIdle)
+	engine.SetDropEmptyMessages(resolveDropEmptyMessages(proj, cfg.DropEmptyMessages))
+	placeholderText, placeholderFile := resolveEmptyMessagePlaceholder(proj, cfg)
+	engine.SetEmptyMessagePlaceholder(placeholderText)
+	engine.SetEmptyMessagePlaceholderFile(placeholderFile)
 	if defaulted {
 		slog.Info("project: reset_on_idle_mins not set, applying default — set reset_on_idle_mins = 0 to opt out, see docs/usage.md",
 			"project", proj.Name, "default_minutes", defaultResetOnIdleMins)

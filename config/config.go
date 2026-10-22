@@ -114,6 +114,19 @@ type Config struct {
 	IdleTimeoutMins    *int                    `toml:"idle_timeout_mins,omitempty"`  // max minutes between consecutive agent events; 0 = no timeout; default 120
 	BusyTimeoutMins    *int                    `toml:"busy_timeout_mins,omitempty"`  // minutes a dead agent's session busy lock may be held before the next message breaks it; 0 = disable; default 2
 	MaxTurnTimeMins    *int                    `toml:"max_turn_time_mins,omitempty"` // absolute wall-clock cap per turn in minutes; 0 = disabled (default)
+	// DropEmptyMessages discards messages with no text and no attachments
+	// (e.g. a bare @ mention). Default true. When false, such a message is
+	// replaced with a short placeholder prompt and sent to the agent.
+	// A project-level value overrides this.
+	DropEmptyMessages *bool `toml:"drop_empty_messages,omitempty"`
+	// EmptyMessagePlaceholder is the prompt substituted for an empty message
+	// when DropEmptyMessages is false. Empty means no text is added.
+	// A project-level value overrides this.
+	EmptyMessagePlaceholder string `toml:"empty_message_placeholder,omitempty"`
+	// EmptyMessagePlaceholderFile reads the placeholder prompt from a file.
+	// The file is read on every empty message, so edits apply without a
+	// restart. Takes precedence over EmptyMessagePlaceholder.
+	EmptyMessagePlaceholderFile string `toml:"empty_message_placeholder_file,omitempty"`
 	// WorkspaceIdleTimeoutMins controls the workspace idle reaper timeout
 	// (multi-workspace mode) for every engine in the process. 0 disables
 	// reaping. Default: 15 minutes. Defined as a top-level (process-global)
@@ -506,6 +519,16 @@ type ProjectConfig struct {
 	// the current session has been inactive for the specified number of minutes.
 	// 0 or nil disables the behavior.
 	ResetOnIdleMins *int `toml:"reset_on_idle_mins,omitempty"`
+	// DropEmptyMessages discards messages with no text and no attachments
+	// (e.g. a bare @ mention). Default true; false keeps them and sends a
+	// placeholder prompt to the agent.
+	DropEmptyMessages *bool `toml:"drop_empty_messages,omitempty"`
+	// EmptyMessagePlaceholder overrides the built-in placeholder prompt used
+	// for empty messages when DropEmptyMessages is false.
+	EmptyMessagePlaceholder string `toml:"empty_message_placeholder,omitempty"`
+	// EmptyMessagePlaceholderFile reads the placeholder prompt from a file and
+	// takes precedence over EmptyMessagePlaceholder.
+	EmptyMessagePlaceholderFile string `toml:"empty_message_placeholder_file,omitempty"`
 	// AgentSessionIdleTimeoutMins 在指定分钟数后关闭空闲的 live agent 进程，
 	// 同时保留已保存的 session ID，便于下一条消息继续恢复。0 或 nil 表示禁用。
 	AgentSessionIdleTimeoutMins *int `toml:"agent_session_idle_timeout_mins,omitempty"`

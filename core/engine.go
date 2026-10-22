@@ -420,9 +420,18 @@ type Engine struct {
 	agentSessionIdleTimeoutNanos atomic.Int64
 	agentSessionIdleSeq          atomic.Uint64
 	maxQueuedMessages            int
-	dirHistory                   *DirHistory
-	baseWorkDir                  string
-	projectState                 *ProjectStateStore
+	// dropEmptyMessages discards messages with no text and no attachments
+	// (e.g. a bare @ mention). nil means drop (default); an explicit false
+	// replaces them with a placeholder prompt.
+	dropEmptyMessages *bool
+	// emptyMessagePlaceholder is the inline prompt used when
+	// dropEmptyMessages is false. emptyMessagePlaceholderFile, when set,
+	// takes precedence and is read on each use so edits apply live.
+	emptyMessagePlaceholder     string
+	emptyMessagePlaceholderFile string
+	dirHistory                  *DirHistory
+	baseWorkDir                 string
+	projectState                *ProjectStateStore
 
 	// Auto-compress settings
 	autoCompressEnabled   bool
@@ -1426,6 +1435,74 @@ func (e *Engine) SetMaxQueuedMessages(n int) {
 	if n > 0 {
 		e.maxQueuedMessages = n
 	}
+}
+
+// SetDropEmptyMessages controls whether messages with no text and no
+// attachments are dropped. nil (the default) drops them; an explicit false
+// keeps the turn alive with a placeholder prompt.
+func (e *Engine) SetDropEmptyMessages(drop *bool) {
+	e.dropEmptyMessages = drop
+}
+
+func (e *Engine) dropsEmptyMessages() bool {
+	return e.dropEmptyMessages == nil || *e.dropEmptyMessages
+}
+
+// SetEmptyMessagePlaceholder overrides the prompt substituted for an empty
+// message. An empty string means no text is added.
+func (e *Engine) SetEmptyMessagePlaceholder(text string) {
+	e.emptyMessagePlaceholder = text
+}
+
+// SetEmptyMessagePlaceholderFile points at a file whose contents replace the
+// placeholder prompt. The file is re-read on every use so edits apply without
+// a restart.
+func (e *Engine) SetEmptyMessagePlaceholderFile(path string) {
+	e.emptyMessagePlaceholderFile = path
+}
+
+// emptyPlaceholderText returns the configured placeholder prompt, preferring
+// the file over the inline text. The text supports {{channel}}, {{session_key}},
+// {{user_id}}, {{user_name}}, {{chat_name}} and {{platform}}, which are filled
+// from the message that triggered the empty turn.
+func (e *Engine) emptyPlaceholderText(msg *Message) string {
+	text := ""
+	if path := strings.TrimSpace(e.emptyMessagePlaceholderFile); path != "" {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			slog.Warn("empty-message placeholder file unreadable", "path", path, "error", err)
+		} else {
+			text = strings.TrimSpace(string(data))
+		}
+	}
+	if text == "" {
+		text = strings.TrimSpace(e.emptyMessagePlaceholder)
+	}
+	if text == "" || msg == nil {
+		return text
+	}
+	return strings.NewReplacer(
+		"{{channel}}", msg.ChannelKey,
+		"{{session_key}}", msg.SessionKey,
+		"{{user_id}}", msg.UserID,
+		"{{user_name}}", msg.UserName,
+		"{{chat_name}}", msg.ChatName,
+		"{{platform}}", msg.Platform,
+	).Replace(text)
+}
+
+// resolveMessageContent decides what to do with a message that has no text and
+// no attachments (e.g. a bare @ mention). It returns keep=false when such a
+// message should be dropped (the default), or a placeholder prompt when
+// drop_empty_messages is disabled so the turn still reaches the agent.
+func (e *Engine) resolveMessageContent(content string, msg *Message) (string, bool) {
+	if content != "" || msg.ExtraContent != "" || len(msg.Images) > 0 || len(msg.Files) > 0 || msg.Location != nil {
+		return content, true
+	}
+	if e.dropsEmptyMessages() {
+		return "", false
+	}
+	return e.emptyPlaceholderText(msg), true
 }
 
 func (e *Engine) SetRelayManager(rm *RelayManager) {
@@ -3026,8 +3103,8 @@ func (e *Engine) handleMessage(p Platform, msg *Message) {
 		// Continue processing with the platform-provided text content
 	}
 
-	content := strings.TrimSpace(msg.Content)
-	if content == "" && msg.ExtraContent == "" && len(msg.Images) == 0 && len(msg.Files) == 0 && msg.Location == nil {
+	content, keep := e.resolveMessageContent(strings.TrimSpace(msg.Content), msg)
+	if !keep {
 		return
 	}
 
