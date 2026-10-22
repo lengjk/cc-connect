@@ -243,6 +243,15 @@ func resolveMidTurnAppend(proj *config.ProjectConfig, global *bool) bool {
 	return false
 }
 
+// resolveMidTurnAppendNotify returns the effective ack setting. A project-level
+// value overrides the process-wide default; nil means notify.
+func resolveMidTurnAppendNotify(proj *config.ProjectConfig, global *bool) *bool {
+	if proj != nil && proj.MidTurnAppendNotify != nil {
+		return proj.MidTurnAppendNotify
+	}
+	return global
+}
+
 func main() {
 	// Agy hooks require stdout to contain only the final JSON decision. Handle
 	// this internal command before update checks, logging, or normal CLI setup.
@@ -730,6 +739,7 @@ func main() {
 		resetIdle, defaulted := resolveResetOnIdle(proj.ResetOnIdleMins)
 		engine.SetResetOnIdle(resetIdle)
 		engine.SetMidTurnAppend(resolveMidTurnAppend(&proj, cfg.MidTurnAppend))
+		engine.SetMidTurnAppendNotify(resolveMidTurnAppendNotify(&proj, cfg.MidTurnAppendNotify))
 		if defaulted {
 			slog.Info("project: reset_on_idle_mins not set, applying default — set reset_on_idle_mins = 0 to opt out, see docs/usage.md",
 				"project", proj.Name, "default_minutes", defaultResetOnIdleMins)
@@ -1834,6 +1844,7 @@ func reloadConfig(configPath, projName string, engine *core.Engine) (*core.Confi
 	resetIdle, defaulted := resolveResetOnIdle(proj.ResetOnIdleMins)
 	engine.SetResetOnIdle(resetIdle)
 	engine.SetMidTurnAppend(resolveMidTurnAppend(proj, cfg.MidTurnAppend))
+	engine.SetMidTurnAppendNotify(resolveMidTurnAppendNotify(proj, cfg.MidTurnAppendNotify))
 	if defaulted {
 		slog.Info("project: reset_on_idle_mins not set, applying default — set reset_on_idle_mins = 0 to opt out, see docs/usage.md",
 			"project", proj.Name, "default_minutes", defaultResetOnIdleMins)

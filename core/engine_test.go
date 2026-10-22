@@ -16740,3 +16740,35 @@ func TestMidTurnAppend_SlashCommandStillQueues(t *testing.T) {
 		t.Fatalf("pendingMessages = %d, want 1", queued)
 	}
 }
+
+func TestMidTurnAppend_NotifyDisabledSilencesAck(t *testing.T) {
+	sess := newMidTurnTestSession("mt-5")
+	e := newMidTurnTestEngine(sess)
+	e.SetMidTurnAppend(true)
+	no := false
+	e.SetMidTurnAppendNotify(&no)
+	p := &stubPlatformEngine{n: "test"}
+	key := "test:midturn-nonotify"
+	state := sameSenderAppendState(e, key, sess, p, "u1")
+
+	msg := &Message{SessionKey: key, UserID: "u1", Content: "追加但不提示", ReplyCtx: "ctx-2"}
+	if ok := e.queueMessageForBusySession(p, msg, key); !ok {
+		t.Fatal("expected the message to be handled")
+	}
+
+	sess.mu.Lock()
+	mid := len(sess.midPrompts)
+	sess.mu.Unlock()
+	if mid != 1 {
+		t.Fatalf("SendMidTurn calls = %d, want 1 (message must still be appended)", mid)
+	}
+	state.mu.Lock()
+	queued := len(state.pendingMessages)
+	state.mu.Unlock()
+	if queued != 0 {
+		t.Fatalf("pendingMessages = %d, want 0", queued)
+	}
+	if sent := p.getSent(); len(sent) != 0 {
+		t.Errorf("ack should be suppressed, got replies: %v", sent)
+	}
+}

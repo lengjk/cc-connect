@@ -119,6 +119,9 @@ type Config struct {
 	// of queueing it until the turn ends. A project-level value overrides this.
 	// Default false.
 	MidTurnAppend *bool `toml:"midturn_append,omitempty"`
+	// MidTurnAppendNotify is the process-wide default for the ack message sent
+	// after a mid-turn append. Default true; false silences it.
+	MidTurnAppendNotify *bool `toml:"midturn_append_notify,omitempty"`
 	// WorkspaceIdleTimeoutMins controls the workspace idle reaper timeout
 	// (multi-workspace mode) for every engine in the process. 0 disables
 	// reaping. Default: 15 minutes. Defined as a top-level (process-global)
@@ -515,6 +518,9 @@ type ProjectConfig struct {
 	// running turn instead of waiting for it to finish. Requires an agent that
 	// supports mid-turn sends (Claude Code does). Default false.
 	MidTurnAppend *bool `toml:"midturn_append,omitempty"`
+	// MidTurnAppendNotify controls the "appended to the running task" ack.
+	// Default true; false silences it for this project.
+	MidTurnAppendNotify *bool `toml:"midturn_append_notify,omitempty"`
 	// AgentSessionIdleTimeoutMins 在指定分钟数后关闭空闲的 live agent 进程，
 	// 同时保留已保存的 session ID，便于下一条消息继续恢复。0 或 nil 表示禁用。
 	AgentSessionIdleTimeoutMins *int `toml:"agent_session_idle_timeout_mins,omitempty"`

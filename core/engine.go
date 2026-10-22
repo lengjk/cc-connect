@@ -425,9 +425,12 @@ type Engine struct {
 	// until the turn ends. Off by default; requires a CLI that understands
 	// the "priority" field on user messages.
 	midTurnAppend bool
-	dirHistory    *DirHistory
-	baseWorkDir   string
-	projectState  *ProjectStateStore
+	// midTurnAppendNotify controls the ack message after a successful append.
+	// nil means notify (default); an explicit false silences it.
+	midTurnAppendNotify *bool
+	dirHistory          *DirHistory
+	baseWorkDir         string
+	projectState        *ProjectStateStore
 
 	// Auto-compress settings
 	autoCompressEnabled   bool
@@ -1442,6 +1445,17 @@ func (e *Engine) SetMaxQueuedMessages(n int) {
 // arrive while a session is busy are queued until the turn ends.
 func (e *Engine) SetMidTurnAppend(enabled bool) {
 	e.midTurnAppend = enabled
+}
+
+// SetMidTurnAppendNotify controls whether appending a message to the running
+// turn sends an acknowledgment. nil (the default) notifies; an explicit false
+// silences it.
+func (e *Engine) SetMidTurnAppendNotify(notify *bool) {
+	e.midTurnAppendNotify = notify
+}
+
+func (e *Engine) midTurnAppendNotifies() bool {
+	return e.midTurnAppendNotify == nil || *e.midTurnAppendNotify
 }
 
 func (e *Engine) SetRelayManager(rm *RelayManager) {
@@ -3525,7 +3539,9 @@ func (e *Engine) appendToRunningTurnLocked(state *interactiveState, p Platform, 
 		"user", msg.UserName,
 		"msg_id", msg.MessageID,
 	)
-	e.reply(p, msg.ReplyCtx, e.i18n.T(MsgMidTurnAppended))
+	if e.midTurnAppendNotifies() {
+		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgMidTurnAppended))
+	}
 	return true
 }
 
