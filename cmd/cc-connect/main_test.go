@@ -471,3 +471,27 @@ func TestRunTopLevelCommandUnknown(t *testing.T) {
 		t.Fatal("runTopLevelCommand() handled unknown command")
 	}
 }
+
+func TestResolveMidTurnAppend(t *testing.T) {
+	tr, fa := true, false
+	cases := []struct {
+		name   string
+		proj   *bool
+		global *bool
+		want   bool
+	}{
+		{"nothing set", nil, nil, false},
+		{"global on", nil, &tr, true},
+		{"global off", nil, &fa, false},
+		{"project on overrides global off", &tr, &fa, true},
+		{"project off overrides global on", &fa, &tr, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			proj := &config.ProjectConfig{MidTurnAppend: tc.proj}
+			if got := resolveMidTurnAppend(proj, tc.global); got != tc.want {
+				t.Errorf("resolveMidTurnAppend() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

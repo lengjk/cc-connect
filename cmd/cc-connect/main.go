@@ -230,6 +230,19 @@ var topLevelCommandHandlers = map[string]func([]string){
 	"web":       runWeb,
 }
 
+// resolveMidTurnAppend returns the effective mid-turn append setting. A
+// project-level value overrides the process-wide default; when neither is set
+// the feature stays off.
+func resolveMidTurnAppend(proj *config.ProjectConfig, global *bool) bool {
+	if proj != nil && proj.MidTurnAppend != nil {
+		return *proj.MidTurnAppend
+	}
+	if global != nil {
+		return *global
+	}
+	return false
+}
+
 func main() {
 	// Agy hooks require stdout to contain only the final JSON decision. Handle
 	// this internal command before update checks, logging, or normal CLI setup.
@@ -716,9 +729,7 @@ func main() {
 		}
 		resetIdle, defaulted := resolveResetOnIdle(proj.ResetOnIdleMins)
 		engine.SetResetOnIdle(resetIdle)
-		if proj.MidTurnAppend != nil {
-			engine.SetMidTurnAppend(*proj.MidTurnAppend)
-		}
+		engine.SetMidTurnAppend(resolveMidTurnAppend(&proj, cfg.MidTurnAppend))
 		if defaulted {
 			slog.Info("project: reset_on_idle_mins not set, applying default — set reset_on_idle_mins = 0 to opt out, see docs/usage.md",
 				"project", proj.Name, "default_minutes", defaultResetOnIdleMins)
@@ -1822,6 +1833,7 @@ func reloadConfig(configPath, projName string, engine *core.Engine) (*core.Confi
 	}
 	resetIdle, defaulted := resolveResetOnIdle(proj.ResetOnIdleMins)
 	engine.SetResetOnIdle(resetIdle)
+	engine.SetMidTurnAppend(resolveMidTurnAppend(proj, cfg.MidTurnAppend))
 	if defaulted {
 		slog.Info("project: reset_on_idle_mins not set, applying default — set reset_on_idle_mins = 0 to opt out, see docs/usage.md",
 			"project", proj.Name, "default_minutes", defaultResetOnIdleMins)
