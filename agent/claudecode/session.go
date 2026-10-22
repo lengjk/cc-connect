@@ -1391,6 +1391,21 @@ func (cs *claudeSession) Send(prompt string, messageID string, images []core.Ima
 	})
 }
 
+// CancelTurn interrupts the turn currently in flight without killing the
+// process. Claude Code answers with a control_response and ends the interrupted
+// turn with a normal result, so the session stays alive and the next message
+// can continue the conversation.
+func (cs *claudeSession) CancelTurn() error {
+	if !cs.alive.Load() {
+		return fmt.Errorf("session process is not running")
+	}
+	return cs.writeJSON(map[string]any{
+		"type":       "control_request",
+		"request_id": fmt.Sprintf("interrupt-%d", time.Now().UnixNano()),
+		"request":    map[string]any{"subtype": "interrupt"},
+	})
+}
+
 // RespondPermission writes a control_response to the Claude process stdin.
 func (cs *claudeSession) RespondPermission(requestID string, result core.PermissionResult) error {
 	if !cs.alive.Load() {

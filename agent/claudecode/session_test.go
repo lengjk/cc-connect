@@ -1442,3 +1442,39 @@ func TestHandleResultKeepsLiveAssistantUsage(t *testing.T) {
 		t.Errorf("OutputTokens = %d, want 406 (result is authoritative for output)", u.OutputTokens)
 	}
 }
+
+// TestCancelTurnWritesInterruptRequest verifies /stop sends a control_request
+// with subtype "interrupt" instead of killing the process.
+func TestCancelTurnWritesInterruptRequest(t *testing.T) {
+	var buf bytes.Buffer
+	cs := &claudeSession{stdin: bufWriteCloser{&buf}}
+	cs.alive.Store(true)
+
+	if err := cs.CancelTurn(); err != nil {
+		t.Fatalf("CancelTurn: %v", err)
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(bytes.TrimSpace(buf.Bytes()), &payload); err != nil {
+		t.Fatalf("decode payload: %v", err)
+	}
+	if payload["type"] != "control_request" {
+		t.Errorf("type = %v, want control_request", payload["type"])
+	}
+	req, _ := payload["request"].(map[string]any)
+	if req == nil || req["subtype"] != "interrupt" {
+		t.Errorf("request.subtype = %v, want interrupt", req["subtype"])
+	}
+	if id, _ := payload["request_id"].(string); id == "" {
+		t.Error("request_id must be set")
+	}
+
+	cs.alive.Store(false)
+	if err := cs.CancelTurn(); err == nil {
+		t.Error("CancelTurn on a dead session should fail")
+	}
+}
+
+// bufWriteCloser lets a bytes.Buffer stand in for the agent stdin pipe.
+type bufWriteCloser struct{ *bytes.Buffer }
+
+func (bufWriteCloser) Close() error { return nil }
