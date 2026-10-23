@@ -2964,6 +2964,35 @@ func (e *Engine) startMessageRecallMonitor(sessionKey string) context.CancelFunc
 	return cancel
 }
 
+// saveHookImages writes the message's images to disk so hook handlers can
+// inspect them, returning their paths. Called only when a message.received
+// hook is configured; other attachment kinds are not persisted.
+func (e *Engine) saveHookImages(msg *Message) []HookAttachment {
+	if msg == nil || len(msg.Images) == 0 || e.dataDir == "" {
+		return nil
+	}
+	safeID := sanitizeAttachmentFileName(msg.MessageID)
+	if safeID == "" {
+		safeID = "unknown"
+	}
+	dir := filepath.Join(e.dataDir, "hook-attachments", safeID)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		slog.Warn("hooks: create attachment dir failed", "dir", dir, "error", err)
+		return nil
+	}
+	out := make([]HookAttachment, 0, len(msg.Images))
+	for i, img := range msg.Images {
+		name := fmt.Sprintf("img_%d%s", i+1, ExtFromMime(img.MimeType))
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, img.Data, 0o644); err != nil {
+			slog.Warn("hooks: save image failed", "path", path, "error", err)
+			continue
+		}
+		out = append(out, HookAttachment{Kind: "image", Name: name, Path: path})
+	}
+	return out
+}
+
 func (e *Engine) handleMessage(p Platform, msg *Message) {
 	if msg.Recalled {
 		e.handleMessageRecall(p, msg)
@@ -2986,14 +3015,18 @@ func (e *Engine) handleMessage(p Platform, msg *Message) {
 		)
 	}
 
-	e.hooks.Emit(HookEvent{
+	receivedEvent := HookEvent{
 		Event:      HookEventMessageReceived,
 		SessionKey: msg.SessionKey,
 		Platform:   msg.Platform,
 		UserID:     msg.UserID,
 		UserName:   msg.UserName,
 		Content:    msg.Content,
-	})
+	}
+	if e.hooks.Has(HookEventMessageReceived) {
+		receivedEvent.Attachments = e.saveHookImages(msg)
+	}
+	e.hooks.Emit(receivedEvent)
 
 	// Voice message: transcribe to text first
 	if msg.Audio != nil {

@@ -16572,3 +16572,33 @@ func TestProcessInteractiveEvents_StreamingCard_BareNoReply_Suppressed(t *testin
 		t.Fatalf("silent reply leaked NO_REPLY into the streaming card: %q", card.finalContent())
 	}
 }
+
+func TestSaveHookImages(t *testing.T) {
+	e := &Engine{dataDir: t.TempDir()}
+	msg := &Message{
+		MessageID: "msg/1",
+		Images:    []ImageAttachment{{Data: []byte("abc"), MimeType: "image/png"}},
+	}
+	got := e.saveHookImages(msg)
+	if len(got) != 1 {
+		t.Fatalf("saveHookImages() returned %d attachments, want 1", len(got))
+	}
+	if got[0].Kind != "image" || got[0].Path == "" {
+		t.Fatalf("unexpected attachment: %+v", got[0])
+	}
+	data, err := os.ReadFile(got[0].Path)
+	if err != nil {
+		t.Fatalf("read saved image: %v", err)
+	}
+	if string(data) != "abc" {
+		t.Errorf("saved bytes = %q, want abc", data)
+	}
+
+	if e.saveHookImages(&Message{}) != nil {
+		t.Error("message without images must return nil")
+	}
+	empty := &Engine{}
+	if empty.saveHookImages(msg) != nil {
+		t.Error("engine without dataDir must return nil")
+	}
+}
