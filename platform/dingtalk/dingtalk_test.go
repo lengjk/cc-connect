@@ -2671,7 +2671,7 @@ func TestAtUsersLine(t *testing.T) {
 		{},
 	}}
 	got := atUsersLine(data)
-	want := "[@: 1001、enc-1]"
+	want := "[@: 1001,enc-1]"
 	if got != want {
 		t.Errorf("atUsersLine() = %q, want %q", got, want)
 	}
@@ -2684,7 +2684,7 @@ func TestAtUsersLine(t *testing.T) {
 	}
 }
 
-func TestDeliver_PrependsAtUsersLine(t *testing.T) {
+func TestDeliver_InsertsAtUsersLine(t *testing.T) {
 	var got *core.Message
 	p := &Platform{handler: func(_ core.Platform, msg *core.Message) { got = msg }}
 	msg := &core.Message{Content: "正文"}
@@ -2694,7 +2694,7 @@ func TestDeliver_PrependsAtUsersLine(t *testing.T) {
 	if got != msg {
 		t.Fatal("handler did not receive the message")
 	}
-	if !strings.HasPrefix(got.Content, "[@: 1001]\n") {
+	if !strings.HasPrefix(got.Content, "[@: 1001]") {
 		t.Errorf("content = %q, want mention prefix", got.Content)
 	}
 
@@ -2705,6 +2705,16 @@ func TestDeliver_PrependsAtUsersLine(t *testing.T) {
 	}})
 	if empty.Content != "[@: 1002]" {
 		t.Errorf("empty content = %q, want mention line", empty.Content)
+	}
+
+	// With a quoted block, the mention line goes between quote and body.
+	quoted := &core.Message{Content: "引用 (msgId=m1, type=text): \"原文\"\n\n看看这个问题"}
+	p.deliver(quoted, &chatbot.BotCallbackDataModel{AtUsers: []chatbot.BotCallbackDataAtUserModel{
+		{StaffId: "1003"},
+	}})
+	want := "引用 (msgId=m1, type=text): \"原文\"\n\n[@: 1003]看看这个问题"
+	if quoted.Content != want {
+		t.Errorf("quoted content = %q, want %q", quoted.Content, want)
 	}
 }
 

@@ -472,19 +472,38 @@ func atUsersLine(data *chatbot.BotCallbackDataModel) string {
 	if len(ids) == 0 {
 		return ""
 	}
-	return "[@: " + strings.Join(ids, "、") + "]"
+	return "[@: " + strings.Join(ids, ",") + "]"
 }
 
-// deliver prepends the mention summary and hands the message to the engine.
+// deliver inserts the mention summary right before the message body and hands
+// the message to the engine. When the message carries a quote, the mention
+// line goes after the quoted block so it reads immediately before the body.
 func (p *Platform) deliver(msg *core.Message, data *chatbot.BotCallbackDataModel) {
 	if line := atUsersLine(data); line != "" {
-		if strings.TrimSpace(msg.Content) == "" {
-			msg.Content = line
-		} else {
-			msg.Content = line + "\n" + msg.Content
-		}
+		msg.Content = insertMentionLine(msg.Content, line)
 	}
 	p.handler(p, msg)
+}
+
+func insertMentionLine(content, line string) string {
+	if strings.HasPrefix(content, "引用 ") {
+		// Quoted content with text ends with a closing quote followed by a
+		// blank line; insert right after that separator.
+		if idx := strings.Index(content, "\"\n\n"); idx >= 0 {
+			at := idx + len("\"\n\n")
+			return content[:at] + line + content[at:]
+		}
+		// Placeholder-only quote (e.g. a quoted picture) has no closing quote.
+		if idx := strings.Index(content, "\n\n"); idx >= 0 {
+			at := idx + 2
+			return content[:at] + line + content[at:]
+		}
+		return content + line
+	}
+	if strings.TrimSpace(content) == "" {
+		return line
+	}
+	return line + content
 }
 
 // describeJSON renders a value's shape (keys and types only) so probes can
