@@ -2671,7 +2671,7 @@ func TestAtUsersLine(t *testing.T) {
 		{},
 	}}
 	got := atUsersLine(data)
-	want := "（本条 @ 了：1001、enc-1）"
+	want := "[@: 1001、enc-1]"
 	if got != want {
 		t.Errorf("atUsersLine() = %q, want %q", got, want)
 	}
@@ -2684,7 +2684,7 @@ func TestAtUsersLine(t *testing.T) {
 	}
 }
 
-func TestDeliver_AppendsAtUsersLine(t *testing.T) {
+func TestDeliver_PrependsAtUsersLine(t *testing.T) {
 	var got *core.Message
 	p := &Platform{handler: func(_ core.Platform, msg *core.Message) { got = msg }}
 	msg := &core.Message{Content: "正文"}
@@ -2694,8 +2694,8 @@ func TestDeliver_AppendsAtUsersLine(t *testing.T) {
 	if got != msg {
 		t.Fatal("handler did not receive the message")
 	}
-	if !strings.HasSuffix(got.Content, "（本条 @ 了：1001）") {
-		t.Errorf("content = %q, want mention suffix", got.Content)
+	if !strings.HasPrefix(got.Content, "[@: 1001]\n") {
+		t.Errorf("content = %q, want mention prefix", got.Content)
 	}
 
 	// Empty content is replaced by the mention line so the message is not dropped.
@@ -2703,7 +2703,7 @@ func TestDeliver_AppendsAtUsersLine(t *testing.T) {
 	p.deliver(empty, &chatbot.BotCallbackDataModel{AtUsers: []chatbot.BotCallbackDataAtUserModel{
 		{StaffId: "1002"},
 	}})
-	if empty.Content != "（本条 @ 了：1002）" {
+	if empty.Content != "[@: 1002]" {
 		t.Errorf("empty content = %q, want mention line", empty.Content)
 	}
 }

@@ -472,16 +472,16 @@ func atUsersLine(data *chatbot.BotCallbackDataModel) string {
 	if len(ids) == 0 {
 		return ""
 	}
-	return "（本条 @ 了：" + strings.Join(ids, "、") + "）"
+	return "[@: " + strings.Join(ids, "、") + "]"
 }
 
-// deliver appends the mention summary and hands the message to the engine.
+// deliver prepends the mention summary and hands the message to the engine.
 func (p *Platform) deliver(msg *core.Message, data *chatbot.BotCallbackDataModel) {
 	if line := atUsersLine(data); line != "" {
 		if strings.TrimSpace(msg.Content) == "" {
 			msg.Content = line
 		} else {
-			msg.Content = msg.Content + "\n" + line
+			msg.Content = line + "\n" + msg.Content
 		}
 	}
 	p.handler(p, msg)
