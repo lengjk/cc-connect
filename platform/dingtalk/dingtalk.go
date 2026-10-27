@@ -491,19 +491,25 @@ func insertMentionLine(content, line string) string {
 		// blank line; insert right after that separator.
 		if idx := strings.Index(content, "\"\n\n"); idx >= 0 {
 			at := idx + len("\"\n\n")
-			return content[:at] + line + content[at:]
+			return content[:at] + line + trimLeadingSpace(content[at:])
 		}
 		// Placeholder-only quote (e.g. a quoted picture) has no closing quote.
 		if idx := strings.Index(content, "\n\n"); idx >= 0 {
 			at := idx + 2
-			return content[:at] + line + content[at:]
+			return content[:at] + line + trimLeadingSpace(content[at:])
 		}
 		return content + line
 	}
 	if strings.TrimSpace(content) == "" {
 		return line
 	}
-	return line + content
+	return line + trimLeadingSpace(content)
+}
+
+// trimLeadingSpace removes the blank run DingTalk leaves where an @ was
+// stripped out of the body.
+func trimLeadingSpace(s string) string {
+	return strings.TrimLeft(s, " \t　")
 }
 
 // describeJSON renders a value's shape (keys and types only) so probes can
@@ -525,7 +531,15 @@ func describeJSON(v any) string {
 		if len(t) == 0 {
 			return "[]"
 		}
-		return "[" + describeJSON(t[0]) + "]"
+		n := len(t)
+		if n > 3 {
+			n = 3
+		}
+		parts := make([]string, 0, n)
+		for _, item := range t[:n] {
+			parts = append(parts, describeJSON(item))
+		}
+		return "[" + strings.Join(parts, ",") + "]"
 	case string:
 		return "string"
 	case float64:

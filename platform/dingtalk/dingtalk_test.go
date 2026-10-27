@@ -2716,6 +2716,16 @@ func TestDeliver_InsertsAtUsersLine(t *testing.T) {
 	if quoted.Content != want {
 		t.Errorf("quoted content = %q, want %q", quoted.Content, want)
 	}
+
+	// Blanks left where an @ was stripped out are removed.
+	spaced := &core.Message{Content: "引用 (msgId=m1, type=text): \"原文\"\n\n   测试引用"}
+	p.deliver(spaced, &chatbot.BotCallbackDataModel{AtUsers: []chatbot.BotCallbackDataAtUserModel{
+		{StaffId: "1004"},
+	}})
+	want = "引用 (msgId=m1, type=text): \"原文\"\n\n[@: 1004]测试引用"
+	if spaced.Content != want {
+		t.Errorf("spaced content = %q, want %q", spaced.Content, want)
+	}
 }
 
 func TestExtractRichText_NestedContentArray(t *testing.T) {
