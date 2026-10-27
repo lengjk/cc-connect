@@ -2662,3 +2662,80 @@ func TestOnRawMessage_RichTextReplyFlagWithoutRepliedMsgUsesRichTextBody(t *test
 		t.Errorf("message content = %q, want %q (richText array body, guard must require repliedMsg)", got.Content, want)
 	}
 }
+
+func TestAtUsersLine(t *testing.T) {
+	data := &chatbot.BotCallbackDataModel{AtUsers: []chatbot.BotCallbackDataAtUserModel{
+		{StaffId: "1001"},
+		{DingtalkId: "enc-1"},
+		{StaffId: "1001"},
+		{},
+	}}
+	got := atUsersLine(data)
+	want := "（本条 @ 了：1001、enc-1）"
+	if got != want {
+		t.Errorf("atUsersLine() = %q, want %q", got, want)
+	}
+
+	if got := atUsersLine(nil); got != "" {
+		t.Errorf("nil data should yield empty, got %q", got)
+	}
+	if got := atUsersLine(&chatbot.BotCallbackDataModel{}); got != "" {
+		t.Errorf("no mentions should yield empty, got %q", got)
+	}
+}
+
+func TestDeliver_AppendsAtUsersLine(t *testing.T) {
+	var got *core.Message
+	p := &Platform{handler: func(_ core.Platform, msg *core.Message) { got = msg }}
+	msg := &core.Message{Content: "正文"}
+	p.deliver(msg, &chatbot.BotCallbackDataModel{AtUsers: []chatbot.BotCallbackDataAtUserModel{
+		{StaffId: "1001"},
+	}})
+	if got != msg {
+		t.Fatal("handler did not receive the message")
+	}
+	if !strings.HasSuffix(got.Content, "（本条 @ 了：1001）") {
+		t.Errorf("content = %q, want mention suffix", got.Content)
+	}
+
+	// Empty content is replaced by the mention line so the message is not dropped.
+	empty := &core.Message{}
+	p.deliver(empty, &chatbot.BotCallbackDataModel{AtUsers: []chatbot.BotCallbackDataAtUserModel{
+		{StaffId: "1002"},
+	}})
+	if empty.Content != "（本条 @ 了：1002）" {
+		t.Errorf("empty content = %q, want mention line", empty.Content)
+	}
+}
+
+func TestExtractRichText_NestedContentArray(t *testing.T) {
+	payload := map[string]any{
+		"content": map[string]any{
+			"richText": []any{
+				map[string]any{"downloadCode": "dc1"},
+				map[string]any{"content": "后半段文字"},
+			},
+		},
+	}
+	text, pics := extractRichText(payload)
+	if text != "[图]后半段文字" {
+		t.Errorf("text = %q, want %q", text, "[图]后半段文字")
+	}
+	if len(pics) != 1 || pics[0].DownloadCode != "dc1" {
+		t.Errorf("pictures = %+v", pics)
+	}
+}
+
+func TestDescribeJSON_ShapeOnly(t *testing.T) {
+	shape := describeJSON(map[string]any{
+		"text": "秘密内容",
+		"n":    float64(1),
+		"arr":  []any{map[string]any{"ok": true}},
+	})
+	if strings.Contains(shape, "秘密内容") {
+		t.Errorf("describeJSON leaked a value: %s", shape)
+	}
+	if !strings.Contains(shape, "text:string") || !strings.Contains(shape, "n:number") {
+		t.Errorf("unexpected shape: %s", shape)
+	}
+}

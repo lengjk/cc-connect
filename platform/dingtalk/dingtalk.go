@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os/exec"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -260,6 +261,9 @@ func (p *Platform) onRawMessage(rawJSON string) {
 
 func (p *Platform) onMessage(data *chatbot.BotCallbackDataModel, richText *richTextContent, callbackRobotCode string) {
 	slog.Debug("dingtalk: message received", "user", data.SenderNick, "msgtype", data.Msgtype)
+	if len(data.AtUsers) > 0 {
+		slog.Debug("dingtalk: atUsers", "line", atUsersLine(data))
+	}
 
 	if p.dedup.IsDuplicate(data.MsgId) {
 		slog.Debug("dingtalk: duplicate message ignored", "msg_id", data.MsgId)
@@ -365,7 +369,7 @@ func (p *Platform) onMessage(data *chatbot.BotCallbackDataModel, richText *richT
 			Audio:    quoted.Audio,
 			Location: quoted.Location,
 		}
-		p.handler(p, msg)
+		p.deliver(msg, data)
 		return
 	}
 
@@ -415,7 +419,7 @@ func (p *Platform) onMessage(data *chatbot.BotCallbackDataModel, richText *richT
 		Location: quoted.Location,
 	}
 
-	p.handler(p, msg)
+	p.deliver(msg, data)
 }
 
 func (p *Platform) replyUnauthorized(data *chatbot.BotCallbackDataModel) {
@@ -446,6 +450,76 @@ type richTextImageDownload struct {
 // downloadCode with the v1.0 API; pictureDownloadCode is retained as a legacy
 // fallback.
 // The expected structure is: {"richText": [{"text": "..."}, {"text": "...", "attrs": {...}}, ...]}
+// atUsersLine renders the mentions from the callback. DingTalk strips @ from
+// text.content into atUsers, which carries only IDs; without this the model
+// cannot tell that someone else was mentioned.
+func atUsersLine(data *chatbot.BotCallbackDataModel) string {
+	if data == nil || len(data.AtUsers) == 0 {
+		return ""
+	}
+	seen := make(map[string]bool, len(data.AtUsers))
+	ids := make([]string, 0, len(data.AtUsers))
+	for _, u := range data.AtUsers {
+		id := strings.TrimSpace(u.StaffId)
+		if id == "" {
+			id = strings.TrimSpace(u.DingtalkId)
+		}
+		if id != "" && !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 {
+		return ""
+	}
+	return "（本条 @ 了：" + strings.Join(ids, "、") + "）"
+}
+
+// deliver appends the mention summary and hands the message to the engine.
+func (p *Platform) deliver(msg *core.Message, data *chatbot.BotCallbackDataModel) {
+	if line := atUsersLine(data); line != "" {
+		if strings.TrimSpace(msg.Content) == "" {
+			msg.Content = line
+		} else {
+			msg.Content = msg.Content + "\n" + line
+		}
+	}
+	p.handler(p, msg)
+}
+
+// describeJSON renders a value's shape (keys and types only) so probes can
+// reveal the real DingTalk payload schema without logging message content.
+func describeJSON(v any) string {
+	switch t := v.(type) {
+	case map[string]any:
+		keys := make([]string, 0, len(t))
+		for k := range t {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		parts := make([]string, 0, len(keys))
+		for _, k := range keys {
+			parts = append(parts, k+":"+describeJSON(t[k]))
+		}
+		return "{" + strings.Join(parts, ",") + "}"
+	case []any:
+		if len(t) == 0 {
+			return "[]"
+		}
+		return "[" + describeJSON(t[0]) + "]"
+	case string:
+		return "string"
+	case float64:
+		return "number"
+	case bool:
+		return "bool"
+	case nil:
+		return "null"
+	default:
+		return fmt.Sprintf("%T", v)
+	}
+}
+
 func extractRichText(content interface{}) (string, []richTextImageDownload) {
 	m, ok := content.(map[string]interface{})
 	if !ok {
@@ -453,7 +527,13 @@ func extractRichText(content interface{}) (string, []richTextImageDownload) {
 	}
 	parts, ok := m["richText"].([]interface{})
 	if !ok {
-		return "", nil
+		// Some payloads nest the array under "content".
+		if inner, innerOK := m["content"].(map[string]interface{}); innerOK {
+			parts, ok = inner["richText"].([]interface{})
+		}
+		if !ok {
+			return "", nil
+		}
 	}
 	var b strings.Builder
 	var pictureDownloads []richTextImageDownload
@@ -463,6 +543,8 @@ func extractRichText(content interface{}) (string, []richTextImageDownload) {
 			continue
 		}
 		if text, ok := item["text"].(string); ok {
+			b.WriteString(text)
+		} else if text, ok := item["content"].(string); ok {
 			b.WriteString(text)
 		}
 		downloadCode, _ := item["downloadCode"].(string)
@@ -526,7 +608,7 @@ func (p *Platform) handleAudioMessage(data *chatbot.BotCallbackDataModel, sessio
 				},
 				FromVoice: true,
 			}
-			p.handler(p, msg)
+			p.deliver(msg, data)
 		}
 		return
 	}
@@ -557,7 +639,7 @@ func (p *Platform) handleAudioMessage(data *chatbot.BotCallbackDataModel, sessio
 		},
 	}
 
-	p.handler(p, msg)
+	p.deliver(msg, data)
 }
 
 func (p *Platform) handleImageMessage(data *chatbot.BotCallbackDataModel, sessionKey string) {
@@ -598,7 +680,7 @@ func (p *Platform) handleImageMessage(data *chatbot.BotCallbackDataModel, sessio
 		Images: []core.ImageAttachment{img},
 	}
 
-	p.handler(p, msg)
+	p.deliver(msg, data)
 }
 
 func (p *Platform) downloadImage(downloadCode string, robotCodes ...string) (core.ImageAttachment, error) {
@@ -766,7 +848,7 @@ func (p *Platform) handleFileMessage(data *chatbot.BotCallbackDataModel, session
 		Files: []core.FileAttachment{*file},
 	}
 
-	p.handler(p, msg)
+	p.deliver(msg, data)
 }
 
 func (p *Platform) downloadAudio(downloadCode string, robotCodes ...string) ([]byte, string, error) {
@@ -1749,6 +1831,8 @@ func (p *Platform) collectQuotedRichText(raw json.RawMessage, robotCode string) 
 		slog.Debug("dingtalk: failed to parse quoted richText content", "error", err)
 		return "", nil, nil
 	}
+	// Probe: field names and types only, never message content.
+	slog.Debug("dingtalk: quoted richText shape", "shape", describeJSON(payload))
 
 	text, pictureDownloads := extractRichText(payload)
 	images := make([]core.ImageAttachment, 0, len(pictureDownloads))
