@@ -2726,6 +2726,44 @@ func TestDeliver_InsertsAtUsersLine(t *testing.T) {
 	if spaced.Content != want {
 		t.Errorf("spaced content = %q, want %q", spaced.Content, want)
 	}
+
+	// The mention goes back where the user put it: a trailing blank (typed
+	// after the command) keeps "/new" as the first token.
+	trailing := &core.Message{Content: "/new "}
+	p.deliver(trailing, &chatbot.BotCallbackDataModel{AtUsers: []chatbot.BotCallbackDataAtUserModel{
+		{StaffId: "1005"},
+	}})
+	if want := "/new [@: 1005]"; trailing.Content != want {
+		t.Errorf("trailing mention content = %q, want %q", trailing.Content, want)
+	}
+
+	// A mention typed before the command stays before it.
+	leading := &core.Message{Content: " /new"}
+	p.deliver(leading, &chatbot.BotCallbackDataModel{AtUsers: []chatbot.BotCallbackDataAtUserModel{
+		{StaffId: "1006"},
+	}})
+	if want := "[@: 1006]/new"; leading.Content != want {
+		t.Errorf("leading mention content = %q, want %q", leading.Content, want)
+	}
+
+	// An internal doubled blank marks a mid-sentence mention.
+	mid := &core.Message{Content: "麻烦  看一下"}
+	p.deliver(mid, &chatbot.BotCallbackDataModel{AtUsers: []chatbot.BotCallbackDataAtUserModel{
+		{StaffId: "1007"},
+	}})
+	if want := "麻烦 [@: 1007] 看一下"; mid.Content != want {
+		t.Errorf("mid mention content = %q, want %q", mid.Content, want)
+	}
+
+	// Multiple mentions in one slot are rendered side by side.
+	multi := &core.Message{Content: "  看下"}
+	p.deliver(multi, &chatbot.BotCallbackDataModel{AtUsers: []chatbot.BotCallbackDataAtUserModel{
+		{StaffId: "1008"},
+		{StaffId: "1009"},
+	}})
+	if want := "[@: 1008] [@: 1009]看下"; multi.Content != want {
+		t.Errorf("multi mention content = %q, want %q", multi.Content, want)
+	}
 }
 
 func TestExtractRichText_NestedContentArray(t *testing.T) {

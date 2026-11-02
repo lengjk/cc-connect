@@ -450,12 +450,11 @@ type richTextImageDownload struct {
 // downloadCode with the v1.0 API; pictureDownloadCode is retained as a legacy
 // fallback.
 // The expected structure is: {"richText": [{"text": "..."}, {"text": "...", "attrs": {...}}, ...]}
-// atUsersLine renders the mentions from the callback. DingTalk strips @ from
-// text.content into atUsers, which carries only IDs; without this the model
-// cannot tell that someone else was mentioned.
-func atUsersLine(data *chatbot.BotCallbackDataModel) string {
+// atUserIDs returns the deduplicated mention IDs from the callback, in order.
+// DingTalk strips @ from text.content into atUsers, which carries only IDs.
+func atUserIDs(data *chatbot.BotCallbackDataModel) []string {
 	if data == nil || len(data.AtUsers) == 0 {
-		return ""
+		return nil
 	}
 	seen := make(map[string]bool, len(data.AtUsers))
 	ids := make([]string, 0, len(data.AtUsers))
@@ -469,41 +468,144 @@ func atUsersLine(data *chatbot.BotCallbackDataModel) string {
 			ids = append(ids, id)
 		}
 	}
+	return ids
+}
+
+// atUsersLine renders the mentions from the callback for logging.
+func atUsersLine(data *chatbot.BotCallbackDataModel) string {
+	ids := atUserIDs(data)
 	if len(ids) == 0 {
 		return ""
 	}
 	return "[@: " + strings.Join(ids, ",") + "]"
 }
 
-// deliver inserts the mention summary right before the message body and hands
-// the message to the engine. When the message carries a quote, the mention
-// line goes after the quoted block so it reads immediately before the body.
+// deliver re-inserts the mention markers where DingTalk stripped the @ tokens
+// out of the body, then hands the message to the engine.
 func (p *Platform) deliver(msg *core.Message, data *chatbot.BotCallbackDataModel) {
-	if line := atUsersLine(data); line != "" {
-		msg.Content = insertMentionLine(msg.Content, line)
+	if ids := atUserIDs(data); len(ids) > 0 {
+		msg.Content = insertMentions(msg.Content, ids)
 	}
 	p.handler(p, msg)
 }
 
-func insertMentionLine(content, line string) string {
+// mentionSlot is a byte range in the message body holding the blank that
+// DingTalk left where an @mention used to be.
+type mentionSlot struct{ start, end int }
+
+// isMentionSpace reports whether r can be part of the blank left behind when
+// DingTalk strips an @mention out of text.content.
+func isMentionSpace(r rune) bool { return r == ' ' || r == '\t' || r == '　' }
+
+// mentionSlots locates the blanks left by stripped @mentions. A blank run at
+// the start or end of the body is always a candidate; an internal run only
+// counts when it is at least two runes wide, because a single internal space
+// is indistinguishable from ordinary text spacing.
+func mentionSlots(s string) []mentionSlot {
+	var slots []mentionSlot
+	runStart, runRunes := -1, 0
+	flush := func(end int) {
+		if runStart >= 0 && (runStart == 0 || end == len(s) || runRunes >= 2) {
+			slots = append(slots, mentionSlot{start: runStart, end: end})
+		}
+		runStart, runRunes = -1, 0
+	}
+	for i, r := range s {
+		if isMentionSpace(r) {
+			if runStart < 0 {
+				runStart = i
+			}
+			runRunes++
+			continue
+		}
+		flush(i)
+	}
+	flush(len(s))
+	return slots
+}
+
+// mentionTokens renders one marker per mentioned user.
+func mentionTokens(ids []string) []string {
+	tokens := make([]string, len(ids))
+	for i, id := range ids {
+		tokens[i] = "[@: " + id + "]"
+	}
+	return tokens
+}
+
+// insertMentions re-inserts mention markers at the positions DingTalk stripped
+// them from. The stripped @ leaves its surrounding blank behind, so a leading,
+// trailing, or doubled internal blank marks where the mention sat. Markers are
+// placed there; when no such blank exists the markers are prepended, which was
+// the previous behaviour. Quoted replies keep their quote header intact and
+// only the body is adjusted.
+func insertMentions(content string, ids []string) string {
+	if len(ids) == 0 {
+		return content
+	}
+	joined := strings.Join(mentionTokens(ids), " ")
+
 	if strings.HasPrefix(content, "引用 ") {
 		// Quoted content with text ends with a closing quote followed by a
-		// blank line; insert right after that separator.
+		// blank line; the body is what follows that separator.
 		if idx := strings.Index(content, "\"\n\n"); idx >= 0 {
 			at := idx + len("\"\n\n")
-			return content[:at] + line + trimLeadingSpace(content[at:])
+			return content[:at] + insertMentions(content[at:], ids)
 		}
 		// Placeholder-only quote (e.g. a quoted picture) has no closing quote.
 		if idx := strings.Index(content, "\n\n"); idx >= 0 {
 			at := idx + 2
-			return content[:at] + line + trimLeadingSpace(content[at:])
+			return content[:at] + insertMentions(content[at:], ids)
 		}
-		return content + line
+		return content + " " + joined
 	}
 	if strings.TrimSpace(content) == "" {
-		return line
+		return joined
 	}
-	return line + trimLeadingSpace(content)
+
+	slots := mentionSlots(content)
+	if len(slots) == 0 {
+		return joined + trimLeadingSpace(content)
+	}
+
+	// Hand out one marker per slot; any extras land in the last slot.
+	assigned := make([][]string, len(slots))
+	remaining := ids
+	for i := range slots {
+		if len(remaining) == 0 {
+			break
+		}
+		if i == len(slots)-1 {
+			assigned[i] = remaining
+			break
+		}
+		assigned[i] = remaining[:1]
+		remaining = remaining[1:]
+	}
+
+	var b strings.Builder
+	last := 0
+	for i, slot := range slots {
+		if len(assigned[i]) == 0 {
+			continue
+		}
+		b.WriteString(content[last:slot.start])
+		tokens := strings.Join(mentionTokens(assigned[i]), " ")
+		switch {
+		case slot.start == 0:
+			b.WriteString(tokens)
+		case slot.end == len(content):
+			b.WriteString(" ")
+			b.WriteString(tokens)
+		default:
+			b.WriteString(" ")
+			b.WriteString(tokens)
+			b.WriteString(" ")
+		}
+		last = slot.end
+	}
+	b.WriteString(content[last:])
+	return b.String()
 }
 
 // trimLeadingSpace removes the blank run DingTalk leaves where an @ was
