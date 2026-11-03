@@ -483,7 +483,10 @@ func atUsersLine(data *chatbot.BotCallbackDataModel) string {
 // deliver re-inserts the mention markers where DingTalk stripped the @ tokens
 // out of the body, then hands the message to the engine.
 func (p *Platform) deliver(msg *core.Message, data *chatbot.BotCallbackDataModel) {
-	if ids := atUserIDs(data); len(ids) > 0 {
+	// Built-in commands must start with "/" after the engine trims the blank
+	// DingTalk leaves behind, so leave them untouched instead of filling the
+	// mention back in.
+	if ids := atUserIDs(data); len(ids) > 0 && !core.IsBuiltinCommand(msg.Content) {
 		msg.Content = insertMentions(msg.Content, ids)
 	}
 	p.handler(p, msg)

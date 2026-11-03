@@ -6854,6 +6854,21 @@ var builtinCommands = []struct {
 	{[]string{"ps", "btw"}, "ps"},
 }
 
+// IsBuiltinCommand reports whether text is an invocation of a built-in
+// slash command, ignoring surrounding whitespace and extra arguments.
+func IsBuiltinCommand(text string) bool {
+	text = strings.TrimSpace(text)
+	if !strings.HasPrefix(text, "/") {
+		return false
+	}
+	parts := splitCommandArgs(text)
+	if len(parts) == 0 {
+		return false
+	}
+	cmd := strings.ToLower(strings.TrimPrefix(parts[0], "/"))
+	return matchPrefix(cmd, builtinCommands) != ""
+}
+
 func (e *Engine) cmdPs(p Platform, msg *Message, args []string) {
 	text := strings.TrimSpace(strings.Join(args, " "))
 	if text == "" {

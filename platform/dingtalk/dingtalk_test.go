@@ -2727,23 +2727,23 @@ func TestDeliver_InsertsAtUsersLine(t *testing.T) {
 		t.Errorf("spaced content = %q, want %q", spaced.Content, want)
 	}
 
-	// The mention goes back where the user put it: a trailing blank (typed
-	// after the command) keeps "/new" as the first token.
+	// Built-in commands are handed to the engine untouched: filling a
+	// mention at the leading blank would push "/new" off the front and
+	// stop it from being recognized as a command.
 	trailing := &core.Message{Content: "/new "}
 	p.deliver(trailing, &chatbot.BotCallbackDataModel{AtUsers: []chatbot.BotCallbackDataAtUserModel{
 		{StaffId: "1005"},
 	}})
-	if want := "/new [@: 1005]"; trailing.Content != want {
-		t.Errorf("trailing mention content = %q, want %q", trailing.Content, want)
+	if want := "/new "; trailing.Content != want {
+		t.Errorf("command content = %q, want unchanged %q", trailing.Content, want)
 	}
 
-	// A mention typed before the command stays before it.
 	leading := &core.Message{Content: " /new"}
 	p.deliver(leading, &chatbot.BotCallbackDataModel{AtUsers: []chatbot.BotCallbackDataAtUserModel{
 		{StaffId: "1006"},
 	}})
-	if want := "[@: 1006]/new"; leading.Content != want {
-		t.Errorf("leading mention content = %q, want %q", leading.Content, want)
+	if want := " /new"; leading.Content != want {
+		t.Errorf("leading command content = %q, want unchanged %q", leading.Content, want)
 	}
 
 	// An internal doubled blank marks a mid-sentence mention.
@@ -2763,6 +2763,40 @@ func TestDeliver_InsertsAtUsersLine(t *testing.T) {
 	}})
 	if want := "[@: 1008] [@: 1009]看下"; multi.Content != want {
 		t.Errorf("multi mention content = %q, want %q", multi.Content, want)
+	}
+}
+
+func TestDeliver_SkipsMentionFillForBuiltinCommands(t *testing.T) {
+	var got *core.Message
+	p := &Platform{handler: func(_ core.Platform, msg *core.Message) { got = msg }}
+	data := &chatbot.BotCallbackDataModel{AtUsers: []chatbot.BotCallbackDataAtUserModel{
+		{StaffId: "2001"},
+	}}
+
+	for _, content := range []string{"/new", " /new", "\t/stop", "/help 怎么用", "/ne"} {
+		msg := &core.Message{Content: content}
+		p.deliver(msg, data)
+		if got != msg {
+			t.Fatal("handler did not receive the message")
+		}
+		if msg.Content != content {
+			t.Errorf("content = %q, want unchanged %q for builtin command", msg.Content, content)
+		}
+	}
+
+	// An unknown slash command is not built-in; it falls through to the
+	// agent, so the mention is still filled.
+	unknown := &core.Message{Content: " /foo"}
+	p.deliver(unknown, data)
+	if want := "[@: 2001]/foo"; unknown.Content != want {
+		t.Errorf("unknown command content = %q, want %q", unknown.Content, want)
+	}
+
+	// Ordinary text still gets the mention filled.
+	plain := &core.Message{Content: " 你好"}
+	p.deliver(plain, data)
+	if want := "[@: 2001]你好"; plain.Content != want {
+		t.Errorf("plain content = %q, want %q", plain.Content, want)
 	}
 }
 
