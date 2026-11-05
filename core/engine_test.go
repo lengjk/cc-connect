@@ -11319,6 +11319,51 @@ func TestBuildSenderPrompt_FallbackWithoutChannelKey(t *testing.T) {
 	}
 }
 
+func TestBuildSenderPromptWithMsgID_IncludesMsgID(t *testing.T) {
+	e := newTestEngine()
+	e.SetInjectSender(true)
+
+	result := e.buildSenderPromptWithMsgID("hello", "staff1", "Alice", "dingtalk", "dingtalk:g:cidXXX:staff1", "cidXXX", "msgXYZ==")
+	expected := "[cc-connect sender_id=staff1 sender_name=\"Alice\" platform=dingtalk chat_id=cidXXX msg_id=msgXYZ==]\nhello"
+	if result != expected {
+		t.Fatalf("got %q, want %q", result, expected)
+	}
+}
+
+func TestBuildSenderPromptWithMsgID_OmitsEmptyMsgID(t *testing.T) {
+	e := newTestEngine()
+	e.SetInjectSender(true)
+
+	result := e.buildSenderPromptWithMsgID("hello", "staff1", "Alice", "dingtalk", "dingtalk:g:cidXXX:staff1", "cidXXX", "")
+	expected := "[cc-connect sender_id=staff1 sender_name=\"Alice\" platform=dingtalk chat_id=cidXXX]\nhello"
+	if result != expected {
+		t.Fatalf("got %q, want %q", result, expected)
+	}
+}
+
+func TestBuildSenderPromptWithMsgID_WithoutUserName(t *testing.T) {
+	e := newTestEngine()
+	e.SetInjectSender(true)
+
+	result := e.buildSenderPromptWithMsgID("hello", "staff1", "", "dingtalk", "dingtalk:g:cidXXX:staff1", "cidXXX", "msgXYZ==")
+	expected := "[cc-connect sender_id=staff1 platform=dingtalk chat_id=cidXXX msg_id=msgXYZ==]\nhello"
+	if result != expected {
+		t.Fatalf("got %q, want %q", result, expected)
+	}
+}
+
+func TestBuildSenderPromptWithMsgID_SanitizesMsgID(t *testing.T) {
+	e := newTestEngine()
+	e.SetInjectSender(true)
+
+	// Newlines and the header's closing bracket must not leak into the header.
+	result := e.buildSenderPromptWithMsgID("hello", "staff1", "Alice", "dingtalk", "dingtalk:g:cidXXX:staff1", "cidXXX", "m\n1]2")
+	expected := "[cc-connect sender_id=staff1 sender_name=\"Alice\" platform=dingtalk chat_id=cidXXX msg_id=m12]\nhello"
+	if result != expected {
+		t.Fatalf("got %q, want %q", result, expected)
+	}
+}
+
 func TestResolveLocalDirPath_RejectsTraversal(t *testing.T) {
 	base := t.TempDir()
 	_, err := resolveLocalDirPath("../../etc", base)

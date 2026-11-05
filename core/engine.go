@@ -4051,7 +4051,7 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 		drainEvents(state.agentSession.Events())
 	}
 
-	promptContent := e.buildSenderPrompt(msg.Content, msg.UserID, msg.UserName, msg.Platform, msg.SessionKey, msg.ChannelKey)
+	promptContent := e.buildSenderPromptWithMsgID(msg.Content, msg.UserID, msg.UserName, msg.Platform, msg.SessionKey, msg.ChannelKey, msg.MessageID)
 
 	sendStart := time.Now()
 	state.mu.Lock()
@@ -6436,7 +6436,7 @@ func (e *Engine) processInteractiveEvents(state *interactiveState, session *Sess
 					}
 				}
 
-				queuedPrompt := e.buildSenderPrompt(queued.content, queued.userID, queued.userName, queued.msgPlatform, queued.msgSessionKey, queued.channelKey)
+				queuedPrompt := e.buildSenderPromptWithMsgID(queued.content, queued.userID, queued.userName, queued.msgPlatform, queued.msgSessionKey, queued.channelKey, queued.messageID)
 
 				state.mu.Lock()
 				as := state.agentSession // capture under lock to avoid race with cleanup
@@ -6765,7 +6765,7 @@ func (e *Engine) drainPendingMessages(state *interactiveState, session *Session,
 		state.mu.Unlock()
 
 		e.i18n.DetectAndSet(queued.content)
-		prompt := e.buildSenderPrompt(queued.content, queued.userID, queued.userName, queued.msgPlatform, queued.msgSessionKey, queued.channelKey)
+		prompt := e.buildSenderPromptWithMsgID(queued.content, queued.userID, queued.userName, queued.msgPlatform, queued.msgSessionKey, queued.channelKey, queued.messageID)
 
 		state.mu.Lock()
 		as := state.agentSession // capture under lock to avoid race with cleanup (mirrors #1436)
@@ -16776,6 +16776,14 @@ func (e *Engine) cmdBindSetup(p Platform, msg *Message) {
 // it is included as sender_name so the agent can identify who sent the message
 // by display name (useful in shared channel sessions with multiple users).
 func (e *Engine) buildSenderPrompt(content, userID, userName, platform, sessionKey, channelKey string) string {
+	return e.buildSenderPromptWithMsgID(content, userID, userName, platform, sessionKey, channelKey, "")
+}
+
+// buildSenderPromptWithMsgID is buildSenderPrompt plus the platform message ID
+// of the inbound message. Some platforms omit parts of a quoted message from
+// the callback (DingTalk drops repliedMsg when the quoted message is richText),
+// so the agent needs the current message's own ID to look the quote up again.
+func (e *Engine) buildSenderPromptWithMsgID(content, userID, userName, platform, sessionKey, channelKey, msgID string) string {
 	if !e.injectSender || userID == "" {
 		return content
 	}
@@ -16783,11 +16791,18 @@ func (e *Engine) buildSenderPrompt(content, userID, userName, platform, sessionK
 	if chatID == "" {
 		chatID = extractChannelID(sessionKey)
 	}
+	// Keep the header single-line and bracket-balanced; platform IDs are
+	// otherwise opaque (DingTalk IDs contain +, / and =).
+	safeMsgID := strings.NewReplacer("\n", "", "\r", "", "]", "").Replace(msgID)
+	msgIDPart := ""
+	if safeMsgID != "" {
+		msgIDPart = " msg_id=" + safeMsgID
+	}
 	if userName != "" {
 		safeName := strings.NewReplacer(`"`, `'`, "\n", " ", "\r", "").Replace(userName)
-		return fmt.Sprintf("[cc-connect sender_id=%s sender_name=\"%s\" platform=%s chat_id=%s]\n%s", userID, safeName, platform, chatID, content)
+		return fmt.Sprintf("[cc-connect sender_id=%s sender_name=\"%s\" platform=%s chat_id=%s%s]\n%s", userID, safeName, platform, chatID, msgIDPart, content)
 	}
-	return fmt.Sprintf("[cc-connect sender_id=%s platform=%s chat_id=%s]\n%s", userID, platform, chatID, content)
+	return fmt.Sprintf("[cc-connect sender_id=%s platform=%s chat_id=%s%s]\n%s", userID, platform, chatID, msgIDPart, content)
 }
 
 func extractChannelID(sessionKey string) string {
