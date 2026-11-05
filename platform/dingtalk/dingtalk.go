@@ -93,8 +93,13 @@ type Platform struct {
 	// cardFinalPreviewMessage sends a normal Markdown message after an AI Card
 	// turn so DingTalk refreshes the conversation-list preview.
 	cardFinalPreviewMessage bool
-	degradeUntil            time.Time
-	degradeMu               sync.Mutex
+	// rawCallbackLog dumps the raw DingTalk callback JSON at debug level. Off by
+	// default: it contains full message bodies. Enable with the platform option
+	// `raw_callback_log = true` when investigating callback shapes (e.g. why a
+	// quoted video arrives without repliedMsg).
+	rawCallbackLog bool
+	degradeUntil   time.Time
+	degradeMu      sync.Mutex
 }
 
 func New(opts map[string]any) (core.Platform, error) {
@@ -156,6 +161,7 @@ func New(opts map[string]any) (core.Platform, error) {
 		cardThrottleMs = v
 	}
 	cardFinalPreviewMessage, _ := opts["card_final_preview_message"].(bool)
+	rawCallbackLog, _ := opts["raw_callback_log"].(bool)
 
 	return &Platform{
 		clientID:                clientID,
@@ -171,6 +177,7 @@ func New(opts map[string]any) (core.Platform, error) {
 		cardTemplateKey:         cardTemplateKey,
 		cardThrottleMs:          cardThrottleMs,
 		cardFinalPreviewMessage: cardFinalPreviewMessage,
+		rawCallbackLog:          rawCallbackLog,
 	}, nil
 }
 
@@ -238,6 +245,9 @@ func (p *Platform) Start(handler core.MessageHandler) error {
 // BotCallbackDataModel plus our own richTextContent to recover fields that
 // the SDK's typed model silently drops (isReplyMsg, repliedMsg).
 func (p *Platform) onRawMessage(rawJSON string) {
+	if p.rawCallbackLog {
+		slog.Debug("dingtalk: raw callback", "raw", rawJSON)
+	}
 	var data chatbot.BotCallbackDataModel
 	if err := json.Unmarshal([]byte(rawJSON), &data); err != nil {
 		slog.Error("dingtalk: failed to parse callback data", "error", err)

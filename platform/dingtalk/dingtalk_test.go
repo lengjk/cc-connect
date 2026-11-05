@@ -145,6 +145,31 @@ func TestPlatform_AccessTokenFieldsExist(t *testing.T) {
 	t.Log("Platform token caching fields exist and are accessible")
 }
 
+func TestNew_RawCallbackLogOption(t *testing.T) {
+	plat, err := New(map[string]any{
+		"client_id":     "cid",
+		"client_secret": "secret",
+	})
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	if p := plat.(*Platform); p.rawCallbackLog {
+		t.Fatal("rawCallbackLog should default to false")
+	}
+
+	plat, err = New(map[string]any{
+		"client_id":        "cid",
+		"client_secret":    "secret",
+		"raw_callback_log": true,
+	})
+	if err != nil {
+		t.Fatalf("New() with raw_callback_log error = %v", err)
+	}
+	if p := plat.(*Platform); !p.rawCallbackLog {
+		t.Fatal("rawCallbackLog should be true when raw_callback_log = true")
+	}
+}
+
 func TestNewConfiguresReactionEmoji(t *testing.T) {
 	plat, err := New(map[string]any{
 		"client_id":     "cid",
