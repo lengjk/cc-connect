@@ -45,13 +45,20 @@ type richTextContent struct {
 	Content    string          `json:"content"`
 	IsReplyMsg bool            `json:"isReplyMsg"`
 	RepliedMsg *repliedMessage `json:"repliedMsg"`
+
+	// OriginalMsgID is the top-level sibling field DingTalk uses to name the
+	// quoted message. It is present even when repliedMsg is omitted entirely
+	// (video quotes), so it is the reliable source for the quoted message ID.
+	// Filled from the callback envelope, hence json:"-".
+	OriginalMsgID string `json:"-"`
 }
 
 type repliedMessage struct {
-	MsgID    string          `json:"msgId"`
-	SenderID string          `json:"senderId"`
-	MsgType  string          `json:"msgType"`
-	Content  json.RawMessage `json:"content"`
+	MsgID     string          `json:"msgId"`
+	SenderID  string          `json:"senderId"`
+	MsgType   string          `json:"msgType"`
+	CreatedAt int64           `json:"createdAt"`
+	Content   json.RawMessage `json:"content"`
 }
 
 type repliedTextContent struct {
@@ -250,12 +257,16 @@ func (p *Platform) onRawMessage(rawJSON string) {
 	// Parse the full "text" object from raw JSON to recover isReplyMsg/repliedMsg.
 	// The SDK's BotCallbackDataTextModel only has Content string, losing these fields.
 	var envelope struct {
-		Text      richTextContent `json:"text"`
-		RobotCode string          `json:"robotCode"`
+		Text          richTextContent `json:"text"`
+		RobotCode     string          `json:"robotCode"`
+		OriginalMsgID string          `json:"originalMsgId"`
 	}
 	if err := json.Unmarshal([]byte(rawJSON), &envelope); err != nil {
 		slog.Warn("dingtalk: failed to parse rich text content", "error", err)
 	}
+	// originalMsgId sits next to "text", not inside it, but it is the same
+	// information the quote line needs, so fold it into the text model.
+	envelope.Text.OriginalMsgID = envelope.OriginalMsgID
 	p.onMessage(&data, &envelope.Text, envelope.RobotCode)
 }
 
@@ -1828,11 +1839,21 @@ func (p *Platform) formatReplyContent(richText *richTextContent, fallback string
 	return line + "\n\n" + content
 }
 
-// isQuotedReply reports whether the raw "text" object describes a reply with
-// an actual quoted message. Both halves of the guard matter: isReplyMsg alone
-// can be set without repliedMsg.
+// isQuotedReply reports whether the message quotes another message.
+//
+// The quoted message ID and the quoted content arrive in different places:
+// originalMsgId is a top-level callback field present on every quote — including
+// video quotes, where repliedMsg is omitted entirely — while repliedMsg only
+// appears when DingTalk can also describe the quoted content. Treat the ID as
+// the authoritative trigger so a quote is never silently dropped.
 func isQuotedReply(richText *richTextContent) bool {
-	return richText != nil && richText.IsReplyMsg && richText.RepliedMsg != nil
+	if richText == nil {
+		return false
+	}
+	if richText.OriginalMsgID != "" {
+		return true
+	}
+	return richText.IsReplyMsg && richText.RepliedMsg != nil
 }
 
 // quotedResult is the assembled quoted message: text (quote line + body +
@@ -1865,6 +1886,19 @@ func (p *Platform) buildQuotedReply(richText *richTextContent, bodyText, robotCo
 	}
 
 	msg := richText.RepliedMsg
+	if msg == nil {
+		// DingTalk named the quoted message but omitted its content entirely:
+		// video quotes carry no repliedMsg and no media metadata at all. Emit a
+		// quote line with the ID so the agent knows what was quoted and can
+		// resolve the content by ID.
+		line := fmt.Sprintf("引用 (msgId=%s, type=unknown): [内容未下发，可按 msgId 反查]", richText.OriginalMsgID)
+		if bodyText != "" {
+			result.Text = line + "\n\n" + bodyText
+		} else {
+			result.Text = line
+		}
+		return result
+	}
 	quoted := p.collectQuotedContent(msg, robotCode)
 	if quoted.Text == "" {
 		quoted.Text = p.quotedPlaceholder(msg)
@@ -1896,7 +1930,7 @@ func (p *Platform) collectQuotedContent(msg *repliedMessage, robotCode string) q
 	case "text":
 		result.Text = truncateQuotedText(p.extractQuotedTextMessageText(msg.Content), maxQuotedMessageRunes)
 	case "interactiveCard":
-		result.Text = p.extractInteractiveCardQuotedText(msg.Content)
+		result.Text = truncateQuotedText(p.extractInteractiveCardQuotedText(msg.Content), maxQuotedMessageRunes)
 	case "picture", "image":
 		result.Text = "[图]"
 		mounted := false
@@ -2004,6 +2038,10 @@ func (p *Platform) formatQuotedLine(msg *repliedMessage, quotedText string) stri
 	}
 	if msg.MsgType != "" {
 		meta = append(meta, "type="+msg.MsgType)
+	}
+	if msg.CreatedAt > 0 {
+		ts := time.Unix(0, msg.CreatedAt*int64(time.Millisecond)).Format("2006-01-02 15:04:05")
+		meta = append(meta, "time="+ts)
 	}
 	prefix := "引用"
 	if len(meta) > 0 {
@@ -2134,11 +2172,54 @@ func (p *Platform) extractInteractiveCardQuotedText(raw json.RawMessage) string 
 		slog.Debug("dingtalk: failed to parse quoted interactiveCard content", "error", err)
 		return ""
 	}
+	// Newer card layouts carry the body as cardContent[].children[].value,
+	// which the cardParamMap-oriented extractor below does not recognize.
+	if text := extractCardContentText(payload); text != "" {
+		return normalizeQuotedMessageText(text)
+	}
 	text := p.extractInteractiveCardTextValue(payload, 0)
 	if text == "" {
 		slog.Debug("dingtalk: quoted interactiveCard content has no extractable text")
 	}
 	return normalizeQuotedMessageText(text)
+}
+
+// extractCardContentText collects text from the cardContent[].children[] layout
+// DingTalk uses for interactive cards, where each leaf is {elementType, value}.
+// The generic extractor only understands cardParamMap-style payloads, so cards
+// in this layout previously degraded to the [interactiveCard] placeholder.
+func extractCardContentText(value any) string {
+	var parts []string
+	var walk func(v any, depth int)
+	walk = func(v any, depth int) {
+		if depth > 6 {
+			return
+		}
+		switch t := v.(type) {
+		case []any:
+			for _, item := range t {
+				walk(item, depth+1)
+			}
+		case map[string]any:
+			if child, ok := t["cardContent"]; ok {
+				walk(child, depth+1)
+			}
+			if child, ok := t["children"]; ok {
+				walk(child, depth+1)
+			}
+			if s, ok := t["value"].(string); ok {
+				if s = strings.TrimSpace(s); s != "" {
+					parts = append(parts, s)
+				}
+			}
+		case string:
+			if decoded, ok := decodeJSONObjectOrArray(t); ok {
+				walk(decoded, depth+1)
+			}
+		}
+	}
+	walk(value, 0)
+	return strings.Join(parts, "\n")
 }
 
 func (p *Platform) extractInteractiveCardTextValue(value any, depth int) string {

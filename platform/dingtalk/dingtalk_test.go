@@ -690,6 +690,74 @@ func TestBuildQuotedReply_EmptyTextQuoteStillEmitsLine(t *testing.T) {
 	}
 }
 
+func TestIsQuotedReply_OriginalMsgIDOnly(t *testing.T) {
+	// Video quotes carry originalMsgId but no repliedMsg at all.
+	if !isQuotedReply(&richTextContent{OriginalMsgID: "m1"}) {
+		t.Fatal("expected quote when originalMsgId is present")
+	}
+	if !isQuotedReply(&richTextContent{IsReplyMsg: true, RepliedMsg: &repliedMessage{MsgType: "text"}}) {
+		t.Fatal("expected quote when repliedMsg is present")
+	}
+	if isQuotedReply(&richTextContent{}) {
+		t.Fatal("expected no quote for a plain message")
+	}
+	if isQuotedReply(nil) {
+		t.Fatal("expected no quote for nil rich text")
+	}
+}
+
+func TestBuildQuotedReply_OriginalMsgIDWithoutRepliedMsg(t *testing.T) {
+	p := &Platform{}
+	got := p.buildQuotedReply(&richTextContent{
+		Content:       " 再看一下",
+		OriginalMsgID: "msg4oowjZ63==",
+	}, " 再看一下", "", nil)
+	want := "引用 (msgId=msg4oowjZ63==, type=unknown): [内容未下发，可按 msgId 反查]\n\n 再看一下"
+	if got.Text != want {
+		t.Errorf("Text = %q, want %q", got.Text, want)
+	}
+}
+
+func TestBuildQuotedReply_OriginalMsgIDWithoutBody(t *testing.T) {
+	p := &Platform{}
+	got := p.buildQuotedReply(&richTextContent{OriginalMsgID: "m1"}, "", "", nil)
+	want := "引用 (msgId=m1, type=unknown): [内容未下发，可按 msgId 反查]"
+	if got.Text != want {
+		t.Errorf("Text = %q, want %q", got.Text, want)
+	}
+}
+
+func TestFormatQuotedLine_IncludesCreatedAt(t *testing.T) {
+	p := &Platform{}
+	const createdMs = 1793856804777
+	ts := time.Unix(0, createdMs*int64(time.Millisecond)).Format("2006-01-02 15:04:05")
+	got := p.formatQuotedLine(&repliedMessage{MsgID: "m1", MsgType: "text", CreatedAt: createdMs}, `原文`)
+	want := fmt.Sprintf(`引用 (msgId=m1, type=text, time=%s): "原文"`, ts)
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestExtractInteractiveCardQuotedText_CardContentChildren(t *testing.T) {
+	p := &Platform{}
+	raw := json.RawMessage(`{"cardContent":[{"children":[{"elementType":"TEXT","value":"第一段"},{"elementType":"TEXT","value":"第二段"}]}]}`)
+	got := p.extractInteractiveCardQuotedText(raw)
+	want := "第一段\n第二段"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestExtractInteractiveCardQuotedText_FallsBackToTemplateKeys(t *testing.T) {
+	p := &Platform{}
+	raw := json.RawMessage(`{"content":"模板正文"}`)
+	got := p.extractInteractiveCardQuotedText(raw)
+	want := "模板正文"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
 func TestFormatQuotedLine_WithMetadata(t *testing.T) {
 	p := &Platform{}
 	got := p.formatQuotedLine(&repliedMessage{MsgID: "m1", SenderID: "u1", MsgType: "text"}, `原文`)
