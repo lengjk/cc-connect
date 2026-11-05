@@ -344,7 +344,7 @@ func (p *Platform) onMessage(data *chatbot.BotCallbackDataModel, richText *richT
 			bodyOccurrences["图"] = bodyImageResults
 		}
 		if isQuotedReply(richText) {
-			slog.Debug("dingtalk: reply message detected in richText", "msgType", richText.RepliedMsg.MsgType)
+			slog.Debug("dingtalk: reply message detected in richText", "msgType", quotedMsgType(richText))
 		}
 		quoted := p.buildQuotedReply(richText, text, callbackRobotCode, bodyOccurrences)
 		// Quoted attachments come first: the quote line precedes the body, so
@@ -403,7 +403,7 @@ func (p *Platform) onMessage(data *chatbot.BotCallbackDataModel, richText *richT
 	// Extract message content, recovering quoted/reply info from richText.
 	messageContent := data.Text.Content
 	if isQuotedReply(richText) {
-		slog.Debug("dingtalk: reply message detected", "msgType", richText.RepliedMsg.MsgType)
+		slog.Debug("dingtalk: reply message detected", "msgType", quotedMsgType(richText))
 	}
 	quoted := p.buildQuotedReply(richText, messageContent, callbackRobotCode, nil)
 
@@ -1854,6 +1854,16 @@ func isQuotedReply(richText *richTextContent) bool {
 		return true
 	}
 	return richText.IsReplyMsg && richText.RepliedMsg != nil
+}
+
+// quotedMsgType returns the quoted message's type for logging. Video quotes
+// (and other shapes DingTalk cannot describe) set originalMsgId but omit
+// repliedMsg, so callers must not dereference RepliedMsg themselves.
+func quotedMsgType(richText *richTextContent) string {
+	if richText == nil || richText.RepliedMsg == nil {
+		return "unknown"
+	}
+	return richText.RepliedMsg.MsgType
 }
 
 // quotedResult is the assembled quoted message: text (quote line + body +

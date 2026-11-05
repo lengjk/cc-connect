@@ -586,6 +586,41 @@ func TestOnRawMessage_QuotedInteractiveCardEnrichesMessageContent(t *testing.T) 
 	}
 }
 
+func TestOnRawMessage_OriginalMsgIDWithoutRepliedMsgDoesNotPanic(t *testing.T) {
+	var got *core.Message
+	p := &Platform{
+		handler: func(_ core.Platform, msg *core.Message) {
+			got = msg
+		},
+	}
+
+	// Video quotes carry originalMsgId but no repliedMsg. Dereferencing
+	// RepliedMsg in the reply-detected log line used to panic here, which
+	// dropped the message before it ever reached the engine.
+	p.onRawMessage(`{
+		"msgtype": "text",
+		"msgId": "msg-1",
+		"conversationType": "2",
+		"conversationId": "conv-1",
+		"conversationTitle": "team chat",
+		"senderStaffId": "user-1",
+		"senderNick": "Alice",
+		"sessionWebhook": "https://example.invalid/webhook",
+		"originalMsgId": "q-1",
+		"text": { "content": " " }
+	}`)
+
+	if got == nil {
+		t.Fatal("handler was not called")
+	}
+	if !strings.Contains(got.Content, "originalMsgId=q-1") {
+		t.Errorf("message content = %q, want it to name originalMsgId=q-1", got.Content)
+	}
+	if !strings.Contains(got.Content, "type=unknown") {
+		t.Errorf("message content = %q, want type=unknown", got.Content)
+	}
+}
+
 func TestOnRawMessage_IncludesReactionReplyContext(t *testing.T) {
 	var got *core.Message
 	p := &Platform{
