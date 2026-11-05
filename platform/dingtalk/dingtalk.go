@@ -93,7 +93,7 @@ type Platform struct {
 	// cardFinalPreviewMessage sends a normal Markdown message after an AI Card
 	// turn so DingTalk refreshes the conversation-list preview.
 	cardFinalPreviewMessage bool
-	// rawCallbackLog dumps the raw DingTalk callback JSON at debug level. Off by
+	// rawCallbackLog dumps the raw DingTalk callback JSON at info level. Off by
 	// default: it contains full message bodies. Enable with the platform option
 	// `raw_callback_log = true` when investigating callback shapes (e.g. why a
 	// quoted video arrives without repliedMsg).
@@ -246,7 +246,7 @@ func (p *Platform) Start(handler core.MessageHandler) error {
 // the SDK's typed model silently drops (isReplyMsg, repliedMsg).
 func (p *Platform) onRawMessage(rawJSON string) {
 	if p.rawCallbackLog {
-		slog.Debug("dingtalk: raw callback", "raw", rawJSON)
+		slog.Info("dingtalk: raw callback", "raw", rawJSON)
 	}
 	var data chatbot.BotCallbackDataModel
 	if err := json.Unmarshal([]byte(rawJSON), &data); err != nil {
