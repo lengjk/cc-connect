@@ -783,6 +783,20 @@ func TestExtractInteractiveCardQuotedText_CardContentChildren(t *testing.T) {
 	}
 }
 
+func TestExtractInteractiveCardQuotedText_UNKNOWNChildExtractsText(t *testing.T) {
+	p := &Platform{}
+	raw := json.RawMessage(`{"cardContent":[{"children":[
+		{"elementType":"TEXT","value":"标题"},
+		{"elementType":"UNKNOWN","value":"{\"content\":[{\"data\":{\"text\":\"内嵌文字\"},\"type\":\"text\"}]}"},
+		{"elementType":"UNKNOWN","value":"{}"}
+	]}]}`)
+	got := p.extractInteractiveCardQuotedText(raw)
+	want := "标题\n内嵌文字"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
 func TestExtractInteractiveCardQuotedText_FallsBackToTemplateKeys(t *testing.T) {
 	p := &Platform{}
 	raw := json.RawMessage(`{"content":"模板正文"}`)

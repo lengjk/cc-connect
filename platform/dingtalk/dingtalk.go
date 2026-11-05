@@ -2218,7 +2218,14 @@ func extractCardContentText(value any) string {
 				walk(child, depth+1)
 			}
 			if s, ok := t["value"].(string); ok {
-				if s = strings.TrimSpace(s); s != "" {
+				s = strings.TrimSpace(s)
+				// DingTalk renders some rich-text fragments as UNKNOWN children
+				// whose value is an embedded JSON blob. Recover the readable text
+				// instead of dumping raw JSON into the quote line.
+				if et, _ := t["elementType"].(string); strings.EqualFold(et, "unknown") {
+					s = embeddedCardValueText(s)
+				}
+				if s != "" {
 					parts = append(parts, s)
 				}
 			}
@@ -2230,6 +2237,48 @@ func extractCardContentText(value any) string {
 	}
 	walk(value, 0)
 	return strings.Join(parts, "\n")
+}
+
+// embeddedCardValueText recovers readable text from a card child whose value is
+// an embedded JSON document (DingTalk marks these children elementType=UNKNOWN).
+// It returns "" when the document carries no text (e.g. "{}"), so JSON shells do
+// not leak into the quote line.
+func embeddedCardValueText(s string) string {
+	decoded, ok := decodeJSONObjectOrArray(s)
+	if !ok {
+		return s
+	}
+	return strings.Join(collectCardDataText(decoded, 0), "\n")
+}
+
+// collectCardDataText walks a decoded card fragment and returns its text
+// payloads, preferring the {"data":{"text":...}} shape DingTalk uses for inline
+// elements.
+func collectCardDataText(v any, depth int) []string {
+	if depth > 6 {
+		return nil
+	}
+	var out []string
+	switch t := v.(type) {
+	case []any:
+		for _, item := range t {
+			out = append(out, collectCardDataText(item, depth+1)...)
+		}
+	case map[string]any:
+		if data, ok := t["data"].(map[string]any); ok {
+			if s, ok := data["text"].(string); ok {
+				if s = strings.TrimSpace(s); s != "" {
+					out = append(out, s)
+				}
+			}
+		}
+		for _, key := range []string{"content", "children"} {
+			if child, ok := t[key]; ok {
+				out = append(out, collectCardDataText(child, depth+1)...)
+			}
+		}
+	}
+	return out
 }
 
 func (p *Platform) extractInteractiveCardTextValue(value any, depth int) string {
