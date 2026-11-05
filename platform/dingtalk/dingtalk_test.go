@@ -712,7 +712,7 @@ func TestBuildQuotedReply_OriginalMsgIDWithoutRepliedMsg(t *testing.T) {
 		Content:       " 再看一下",
 		OriginalMsgID: "msg4oowjZ63==",
 	}, " 再看一下", "", nil)
-	want := "引用 (msgId=msg4oowjZ63==, type=unknown): [内容未下发，可按 msgId 反查]\n\n 再看一下"
+	want := "引用 (originalMsgId=msg4oowjZ63==, type=unknown): [内容未下发，可按 originalMsgId 反查]\n\n 再看一下"
 	if got.Text != want {
 		t.Errorf("Text = %q, want %q", got.Text, want)
 	}
@@ -721,7 +721,7 @@ func TestBuildQuotedReply_OriginalMsgIDWithoutRepliedMsg(t *testing.T) {
 func TestBuildQuotedReply_OriginalMsgIDWithoutBody(t *testing.T) {
 	p := &Platform{}
 	got := p.buildQuotedReply(&richTextContent{OriginalMsgID: "m1"}, "", "", nil)
-	want := "引用 (msgId=m1, type=unknown): [内容未下发，可按 msgId 反查]"
+	want := "引用 (originalMsgId=m1, type=unknown): [内容未下发，可按 originalMsgId 反查]"
 	if got.Text != want {
 		t.Errorf("Text = %q, want %q", got.Text, want)
 	}
@@ -732,7 +732,7 @@ func TestFormatQuotedLine_IncludesCreatedAt(t *testing.T) {
 	const createdMs = 1793856804777
 	ts := time.Unix(0, createdMs*int64(time.Millisecond)).Format("2006-01-02 15:04:05")
 	got := p.formatQuotedLine(&repliedMessage{MsgID: "m1", MsgType: "text", CreatedAt: createdMs}, `原文`)
-	want := fmt.Sprintf(`引用 (msgId=m1, type=text, time=%s): "原文"`, ts)
+	want := fmt.Sprintf(`引用 (originalMsgId=m1, type=text, time=%s): "原文"`, ts)
 	if got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
@@ -761,7 +761,7 @@ func TestExtractInteractiveCardQuotedText_FallsBackToTemplateKeys(t *testing.T) 
 func TestFormatQuotedLine_WithMetadata(t *testing.T) {
 	p := &Platform{}
 	got := p.formatQuotedLine(&repliedMessage{MsgID: "m1", SenderID: "u1", MsgType: "text"}, `原文`)
-	want := `引用 (msgId=m1, senderId=u1, type=text): "原文"`
+	want := `引用 (originalMsgId=m1, senderId=u1, type=text): "原文"`
 	if got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
@@ -1007,7 +1007,7 @@ func TestOnRawMessage_QuotedPictureWithEmptyBodyKeepsMessage(t *testing.T) {
 	if got == nil {
 		t.Fatal("handler was not called; quoted picture with empty body was dropped")
 	}
-	want := "引用 (msgId=q1, senderId=u1, type=picture): [图1]\n\n（含 1 张图片：[图1] 来自引用）"
+	want := "引用 (originalMsgId=q1, senderId=u1, type=picture): [图1]\n\n（含 1 张图片：[图1] 来自引用）"
 	if got.Content != want {
 		t.Errorf("Content = %q, want %q", got.Content, want)
 	}
@@ -1050,7 +1050,7 @@ func TestOnRawMessage_QuotedTextIncludesMetadata(t *testing.T) {
 	if got == nil {
 		t.Fatal("handler was not called")
 	}
-	want := "引用 (msgId=q-text, senderId=u-text, type=text): \"原文\"\n\n正文"
+	want := "引用 (originalMsgId=q-text, senderId=u-text, type=text): \"原文\"\n\n正文"
 	if got.Content != want {
 		t.Errorf("Content = %q, want %q", got.Content, want)
 	}
@@ -2109,7 +2109,7 @@ func TestOnRawMessage_QuotedFileRendersNumberedPlaceholder(t *testing.T) {
 	if got == nil {
 		t.Fatal("handler was not called")
 	}
-	want := "引用 (msgId=q-file, type=file): [文件1] 制度.pdf\n\n继续\n\n（含 1 个文件：[文件1] 来自引用）"
+	want := "引用 (originalMsgId=q-file, type=file): [文件1] 制度.pdf\n\n继续\n\n（含 1 个文件：[文件1] 来自引用）"
 	if got.Content != want {
 		t.Errorf("Content = %q, want %q", got.Content, want)
 	}
@@ -2776,21 +2776,21 @@ func TestDeliver_InsertsAtUsersLine(t *testing.T) {
 	}
 
 	// With a quoted block, the mention line goes between quote and body.
-	quoted := &core.Message{Content: "引用 (msgId=m1, type=text): \"原文\"\n\n看看这个问题"}
+	quoted := &core.Message{Content: "引用 (originalMsgId=m1, type=text): \"原文\"\n\n看看这个问题"}
 	p.deliver(quoted, &chatbot.BotCallbackDataModel{AtUsers: []chatbot.BotCallbackDataAtUserModel{
 		{StaffId: "1003"},
 	}})
-	want := "引用 (msgId=m1, type=text): \"原文\"\n\n[@: 1003]看看这个问题"
+	want := "引用 (originalMsgId=m1, type=text): \"原文\"\n\n[@: 1003]看看这个问题"
 	if quoted.Content != want {
 		t.Errorf("quoted content = %q, want %q", quoted.Content, want)
 	}
 
 	// Blanks left where an @ was stripped out are removed.
-	spaced := &core.Message{Content: "引用 (msgId=m1, type=text): \"原文\"\n\n   测试引用"}
+	spaced := &core.Message{Content: "引用 (originalMsgId=m1, type=text): \"原文\"\n\n   测试引用"}
 	p.deliver(spaced, &chatbot.BotCallbackDataModel{AtUsers: []chatbot.BotCallbackDataAtUserModel{
 		{StaffId: "1004"},
 	}})
-	want = "引用 (msgId=m1, type=text): \"原文\"\n\n[@: 1004]测试引用"
+	want = "引用 (originalMsgId=m1, type=text): \"原文\"\n\n[@: 1004]测试引用"
 	if spaced.Content != want {
 		t.Errorf("spaced content = %q, want %q", spaced.Content, want)
 	}

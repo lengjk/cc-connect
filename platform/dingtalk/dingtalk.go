@@ -1891,7 +1891,7 @@ func (p *Platform) buildQuotedReply(richText *richTextContent, bodyText, robotCo
 		// video quotes carry no repliedMsg and no media metadata at all. Emit a
 		// quote line with the ID so the agent knows what was quoted and can
 		// resolve the content by ID.
-		line := fmt.Sprintf("引用 (msgId=%s, type=unknown): [内容未下发，可按 msgId 反查]", richText.OriginalMsgID)
+		line := fmt.Sprintf("引用 (originalMsgId=%s, type=unknown): [内容未下发，可按 originalMsgId 反查]", richText.OriginalMsgID)
 		if bodyText != "" {
 			result.Text = line + "\n\n" + bodyText
 		} else {
@@ -2031,7 +2031,7 @@ func (p *Platform) formatQuotedLine(msg *repliedMessage, quotedText string) stri
 	}
 	var meta []string
 	if msg.MsgID != "" {
-		meta = append(meta, "msgId="+msg.MsgID)
+		meta = append(meta, "originalMsgId="+msg.MsgID)
 	}
 	if msg.SenderID != "" {
 		meta = append(meta, "senderId="+msg.SenderID)
