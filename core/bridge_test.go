@@ -387,6 +387,60 @@ func TestBridge_ReplyRouting(t *testing.T) {
 	}
 }
 
+func TestBridge_BroadcastUserMessageReachesAdapter(t *testing.T) {
+	bs, wsURL := startTestBridge(t, "")
+	bp := bs.NewPlatform("test-proj")
+
+	conn := dialWS(t, wsURL, nil)
+	register(t, conn, "web", []string{"text"})
+
+	ts := time.Date(2026, 11, 6, 12, 0, 0, 0, time.UTC)
+	bp.BroadcastUserMessage(UserMessageEvent{
+		SessionKey: "dingtalk:g:chat1:u1", MessageID: "m1",
+		UserID: "u1", UserName: "冷进凯", Content: "再补充一句",
+		OriginPlatform: "dingtalk", Timestamp: ts,
+	})
+
+	msg := readMsg(t, conn)
+	if msg["type"] != "user" {
+		t.Fatalf("type = %q, want user", msg["type"])
+	}
+	if msg["session_key"] != "dingtalk:g:chat1:u1" {
+		t.Fatalf("session_key = %q", msg["session_key"])
+	}
+	if msg["content"] != "再补充一句" {
+		t.Fatalf("content = %q", msg["content"])
+	}
+	if msg["user_name"] != "冷进凯" {
+		t.Fatalf("user_name = %q", msg["user_name"])
+	}
+	if msg["timestamp"] != ts.Format(time.RFC3339) {
+		t.Fatalf("timestamp = %q", msg["timestamp"])
+	}
+}
+
+func TestBridge_BroadcastUserMessageSkipsOriginAdapter(t *testing.T) {
+	bs, wsURL := startTestBridge(t, "")
+	bp := bs.NewPlatform("test-proj")
+
+	conn := dialWS(t, wsURL, nil)
+	register(t, conn, "web", []string{"text"})
+
+	bp.BroadcastUserMessage(UserMessageEvent{
+		SessionKey: "web:g:chat1:u1", MessageID: "m1",
+		UserID: "u1", Content: "web 自己发的",
+		OriginPlatform: "web", Timestamp: time.Now(),
+	})
+
+	if err := conn.SetReadDeadline(time.Now().Add(300 * time.Millisecond)); err != nil {
+		t.Fatalf("set read deadline: %v", err)
+	}
+	var msg map[string]any
+	if err := conn.ReadJSON(&msg); err == nil {
+		t.Fatalf("web origin should not be echoed back, got %v", msg)
+	}
+}
+
 func TestBridge_ReconstructReplyCtx_RequiresCapability(t *testing.T) {
 	bs, wsURL := startTestBridge(t, "")
 	bp := bs.NewPlatform("advisor-gemini")

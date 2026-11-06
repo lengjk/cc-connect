@@ -272,6 +272,8 @@ export default function SessionChat() {
   const previewHandleCounter = useRef(0);
 
   const sessionKey = session?.session_key || '';
+  const sessionKeyRef = useRef(sessionKey);
+  useEffect(() => { sessionKeyRef.current = sessionKey; }, [sessionKey]);
 
   // Load session data + bridge config
   const fetchSession = useCallback(async () => {
@@ -362,6 +364,15 @@ export default function SessionChat() {
         buttons: btns.buttons,
       }]);
       setTyping(false);
+    } else if (msg.type === 'user') {
+      if (msg.session_key && sessionKeyRef.current && msg.session_key !== sessionKeyRef.current) return;
+      const id = `user-${msg.msg_id || Date.now()}`;
+      setMessages(prev => prev.some(m => m.id === id) ? prev : [...prev, {
+        id,
+        role: 'user',
+        content: msg.content,
+        timestamp: msg.timestamp,
+      }]);
     } else if (msg.type === 'typing_start') {
       setTyping(true);
     } else if (msg.type === 'typing_stop') {

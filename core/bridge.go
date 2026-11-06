@@ -584,6 +584,23 @@ func (bp *BridgePlatform) DeletePreviewMessage(ctx context.Context, previewHandl
 	})
 }
 
+// BroadcastUserMessage mirrors an inbound user message to every connected UI
+// adapter so an open session view can show it without reloading history.
+func (bp *BridgePlatform) BroadcastUserMessage(ev UserMessageEvent) {
+	if bp.server.hasAdapter(ev.OriginPlatform) {
+		return // the originating UI already rendered its own message
+	}
+	bp.server.broadcast(map[string]any{
+		"type":        "user",
+		"session_key": ev.SessionKey,
+		"msg_id":      ev.MessageID,
+		"user_id":     ev.UserID,
+		"user_name":   ev.UserName,
+		"content":     ev.Content,
+		"timestamp":   ev.Timestamp.Format(time.RFC3339),
+	})
+}
+
 func (bp *BridgePlatform) StartTyping(ctx context.Context, replyCtx any) (stop func()) {
 	rc, ok := replyCtx.(*bridgeReplyCtx)
 	if !ok {
@@ -1308,6 +1325,30 @@ func (bs *BridgeServer) sendToAdapter(platform string, msg map[string]any) error
 		return fmt.Errorf("bridge: adapter %q not connected", platform)
 	}
 	return writeJSON(a.conn, &a.writeMu, msg)
+}
+
+func (bs *BridgeServer) hasAdapter(platform string) bool {
+	bs.mu.RLock()
+	defer bs.mu.RUnlock()
+	_, ok := bs.adapters[platform]
+	return ok
+}
+
+// broadcast sends an event to every connected adapter. The caller must not
+// hold bs.mu while writing: a slow socket would otherwise block registration.
+func (bs *BridgeServer) broadcast(msg map[string]any) {
+	bs.mu.RLock()
+	adapters := make([]*bridgeAdapter, 0, len(bs.adapters))
+	for _, adapter := range bs.adapters {
+		adapters = append(adapters, adapter)
+	}
+	bs.mu.RUnlock()
+
+	for _, adapter := range adapters {
+		if err := writeJSON(adapter.conn, &adapter.writeMu, msg); err != nil {
+			slog.Debug("bridge: broadcast failed", "platform", adapter.platform, "error", err)
+		}
+	}
 }
 
 func bridgeMetadataStringListContains(metadata map[string]any, key, want string) bool {

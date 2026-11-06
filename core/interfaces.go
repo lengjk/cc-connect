@@ -714,3 +714,21 @@ const (
 type PreviewStatusUpdater interface {
 	SetPreviewStatus(previewHandle any, status CardStatus)
 }
+
+// UserMessageEvent mirrors an inbound user message to connected UI clients so
+// they can show it without reloading session history.
+type UserMessageEvent struct {
+	SessionKey     string
+	MessageID      string
+	UserID         string
+	UserName       string
+	Content        string
+	OriginPlatform string
+	Timestamp      time.Time
+}
+
+// UserMessageBroadcaster is implemented by platforms that push inbound user
+// messages to connected UI clients (currently the web bridge).
+type UserMessageBroadcaster interface {
+	BroadcastUserMessage(UserMessageEvent)
+}

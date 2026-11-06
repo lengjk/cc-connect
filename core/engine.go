@@ -3539,6 +3539,15 @@ func (e *Engine) appendToRunningTurnLocked(state *interactiveState, p Platform, 
 		}
 		state.busySession.TouchUserActivity()
 	}
+	e.broadcastUserMessage(UserMessageEvent{
+		SessionKey:     msg.SessionKey,
+		MessageID:      msg.MessageID,
+		UserID:         msg.UserID,
+		UserName:       msg.UserName,
+		Content:        msg.Content,
+		OriginPlatform: msg.Platform,
+		Timestamp:      time.Now(),
+	})
 	runMessageAccepted(msg)
 	slog.Info("message appended to running turn",
 		"session", msg.SessionKey,
@@ -3549,6 +3558,17 @@ func (e *Engine) appendToRunningTurnLocked(state *interactiveState, p Platform, 
 		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgMidTurnAppended))
 	}
 	return true
+}
+
+// broadcastUserMessage mirrors an inbound message to UI clients. The bridge
+// itself skips messages that came from one of its own adapters, so a web client
+// does not render a second copy of what it already echoed optimistically.
+func (e *Engine) broadcastUserMessage(ev UserMessageEvent) {
+	for _, p := range e.platforms {
+		if b, ok := p.(UserMessageBroadcaster); ok {
+			b.BroadcastUserMessage(ev)
+		}
+	}
 }
 
 // ensureInteractiveStateForQueueing creates a placeholder interactiveState

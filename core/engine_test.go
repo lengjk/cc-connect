@@ -16680,6 +16680,50 @@ func TestMidTurnAppend_RecordsAppendedMessageInHistory(t *testing.T) {
 	}
 }
 
+// midTurnBroadcastPlatform records the user-message events an engine pushes
+// to UI clients when a mid-turn message is appended.
+type midTurnBroadcastPlatform struct {
+	*stubPlatformEngine
+	mu     sync.Mutex
+	events []UserMessageEvent
+}
+
+func (p *midTurnBroadcastPlatform) BroadcastUserMessage(ev UserMessageEvent) {
+	p.mu.Lock()
+	p.events = append(p.events, ev)
+	p.mu.Unlock()
+}
+
+func TestMidTurnAppend_BroadcastsUserMessageToBridge(t *testing.T) {
+	sess := newMidTurnTestSession("mt-broadcast")
+	p := &midTurnBroadcastPlatform{stubPlatformEngine: &stubPlatformEngine{n: "web"}}
+	e := NewEngine("test", &controllableAgent{nextSession: sess}, []Platform{p}, "", LangEnglish)
+	e.SetMidTurnAppend(true)
+	key := "test:midturn-broadcast"
+	state := sameSenderAppendState(e, key, sess, p, "u1")
+	state.busySession = e.sessions.GetOrCreateActive(key)
+
+	msg := &Message{
+		SessionKey: key, UserID: "u1", UserName: "冷进凯",
+		Content: "再补充一句", ReplyCtx: "ctx-2",
+		Platform: "dingtalk", MessageID: "msg-1",
+	}
+	if ok := e.queueMessageForBusySession(p, msg, key, e.sessions); !ok {
+		t.Fatal("expected the message to be handled")
+	}
+
+	p.mu.Lock()
+	events := append([]UserMessageEvent(nil), p.events...)
+	p.mu.Unlock()
+	if len(events) != 1 {
+		t.Fatalf("broadcast events = %d, want 1", len(events))
+	}
+	ev := events[0]
+	if ev.SessionKey != key || ev.Content != "再补充一句" || ev.MessageID != "msg-1" || ev.OriginPlatform != "dingtalk" {
+		t.Fatalf("broadcast event = %+v", ev)
+	}
+}
+
 func TestMidTurnAppend_OtherSenderStillQueues(t *testing.T) {
 	sess := newMidTurnTestSession("mt-2")
 	e := newMidTurnTestEngine(sess)
