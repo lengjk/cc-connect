@@ -3268,7 +3268,7 @@ func (e *Engine) handleMessage(p Platform, msg *Message) {
 		// ── end self-heal; queueing path below is unchanged ────────────────
 		// Session is busy — try to queue the message for the running turn
 		// so the agent processes it immediately after the current turn ends.
-		if e.queueMessageForBusySession(p, msg, interactiveKey) {
+		if e.queueMessageForBusySession(p, msg, interactiveKey, sessions) {
 			// Race guard: the drain loop in processInteractiveMessageWith may
 			// have just finished (session unlocked) between our TryLock failure
 			// and the queue append. Re-try TryLock — if it succeeds, no one is
@@ -3412,7 +3412,7 @@ func (e *Engine) maybeAutoResetSessionOnIdle(p Platform, msg *Message, sessions 
 // session is busy. The message is NOT sent to agent stdin at queue time;
 // the event loop sends it after the current turn's EventResult is received.
 // Returns true if the message was successfully queued, false otherwise.
-func (e *Engine) queueMessageForBusySession(p Platform, msg *Message, interactiveKey string) bool {
+func (e *Engine) queueMessageForBusySession(p Platform, msg *Message, interactiveKey string, sessions *SessionManager) bool {
 	e.interactiveMu.Lock()
 	state, hasState := e.interactiveStates[interactiveKey]
 	if !hasState || state == nil {
@@ -3435,7 +3435,7 @@ func (e *Engine) queueMessageForBusySession(p Platform, msg *Message, interactiv
 	// Same-sender messages may be appended to the running turn instead of
 	// waiting for it to finish. Falls through to queueing when disabled,
 	// unsupported by the agent, or sent by someone else.
-	if e.appendToRunningTurnLocked(state, p, msg) {
+	if e.appendToRunningTurnLocked(state, p, msg, sessions) {
 		return true
 	}
 
@@ -3505,7 +3505,7 @@ func (e *Engine) queueMessageForBusySession(p Platform, msg *Message, interactiv
 // mid-turn sends, the message is a plain prompt (not a slash command), and it
 // comes from the same sender that started the turn. state.mu must be held.
 // Returns true when the message was delivered and must not be queued.
-func (e *Engine) appendToRunningTurnLocked(state *interactiveState, p Platform, msg *Message) bool {
+func (e *Engine) appendToRunningTurnLocked(state *interactiveState, p Platform, msg *Message, sessions *SessionManager) bool {
 	if !e.midTurnAppend || state.agentSession == nil {
 		return false
 	}
@@ -3530,7 +3530,13 @@ func (e *Engine) appendToRunningTurnLocked(state *interactiveState, p Platform, 
 		)
 		return false
 	}
+	// The agent received this message, so /history and the web session view
+	// must see it too. This path used to bypass AddHistory entirely.
 	if state.busySession != nil {
+		state.busySession.AddHistory("user", msg.Content)
+		if sessions != nil {
+			sessions.Save()
+		}
 		state.busySession.TouchUserActivity()
 	}
 	runMessageAccepted(msg)

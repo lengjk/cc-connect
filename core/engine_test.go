@@ -9037,8 +9037,8 @@ func TestQueueMessageForBusySession_FIFODequeue(t *testing.T) {
 	msg1 := &Message{SessionKey: key, Content: "msg1", ReplyCtx: "ctx-msg1"}
 	msg2 := &Message{SessionKey: key, Content: "msg2", ReplyCtx: "ctx-msg2"}
 
-	ok1 := e.queueMessageForBusySession(p, msg1, key)
-	ok2 := e.queueMessageForBusySession(p, msg2, key)
+	ok1 := e.queueMessageForBusySession(p, msg1, key, e.sessions)
+	ok2 := e.queueMessageForBusySession(p, msg2, key, e.sessions)
 
 	if !ok1 || !ok2 {
 		t.Fatal("expected both messages to be queued successfully")
@@ -9837,7 +9837,7 @@ func TestQueueMessageOverflow_DropsOldestAndReturnsfalse(t *testing.T) {
 	// Fill the queue to defaultMaxQueuedMessages (5).
 	for i := 0; i < defaultMaxQueuedMessages; i++ {
 		msg := &Message{SessionKey: key, Content: fmt.Sprintf("msg-%d", i), ReplyCtx: fmt.Sprintf("ctx-%d", i)}
-		ok := e.queueMessageForBusySession(p, msg, key)
+		ok := e.queueMessageForBusySession(p, msg, key, e.sessions)
 		if !ok {
 			t.Fatalf("expected msg-%d to be queued, got false", i)
 		}
@@ -9851,7 +9851,7 @@ func TestQueueMessageOverflow_DropsOldestAndReturnsfalse(t *testing.T) {
 
 	// The 6th message should be handled (returns true) but not queued — MsgQueueFull sent.
 	overflow := &Message{SessionKey: key, Content: "msg-overflow", ReplyCtx: "ctx-overflow"}
-	ok := e.queueMessageForBusySession(p, overflow, key)
+	ok := e.queueMessageForBusySession(p, overflow, key, e.sessions)
 	if !ok {
 		t.Fatal("expected 6th message to be handled (queue-full reply), got false")
 	}
@@ -9879,7 +9879,7 @@ func TestQueueMessage_NoState_ReturnsFalse(t *testing.T) {
 	e := newTestEngine()
 
 	msg := &Message{SessionKey: "nonexistent:key", Content: "hello"}
-	ok := e.queueMessageForBusySession(p, msg, "nonexistent:key")
+	ok := e.queueMessageForBusySession(p, msg, "nonexistent:key", e.sessions)
 	if ok {
 		t.Fatal("expected false when no interactive state exists")
 	}
@@ -9902,7 +9902,7 @@ func TestQueueMessage_DeadSession_ReturnsFalse(t *testing.T) {
 	e.interactiveMu.Unlock()
 
 	msg := &Message{SessionKey: key, Content: "hello"}
-	ok := e.queueMessageForBusySession(p, msg, key)
+	ok := e.queueMessageForBusySession(p, msg, key, e.sessions)
 	if ok {
 		t.Fatal("expected false for dead session")
 	}
@@ -9927,7 +9927,7 @@ func TestQueueMessage_NilAgentSession_DuringStartup(t *testing.T) {
 	e.interactiveMu.Unlock()
 
 	msg := &Message{SessionKey: key, Content: "queued during startup", ReplyCtx: "ctx-startup"}
-	ok := e.queueMessageForBusySession(p, msg, key)
+	ok := e.queueMessageForBusySession(p, msg, key, e.sessions)
 	if !ok {
 		t.Fatal("expected true: messages should be queueable during session startup")
 	}
@@ -16637,7 +16637,7 @@ func TestMidTurnAppend_SameSenderInjectsInsteadOfQueueing(t *testing.T) {
 	state := sameSenderAppendState(e, key, sess, p, "u1")
 
 	msg := &Message{SessionKey: key, UserID: "u1", Content: "再补充一句", ReplyCtx: "ctx-2"}
-	if ok := e.queueMessageForBusySession(p, msg, key); !ok {
+	if ok := e.queueMessageForBusySession(p, msg, key, e.sessions); !ok {
 		t.Fatal("expected the message to be handled")
 	}
 
@@ -16660,6 +16660,26 @@ func TestMidTurnAppend_SameSenderInjectsInsteadOfQueueing(t *testing.T) {
 	}
 }
 
+func TestMidTurnAppend_RecordsAppendedMessageInHistory(t *testing.T) {
+	sess := newMidTurnTestSession("mt-history")
+	e := newMidTurnTestEngine(sess)
+	e.SetMidTurnAppend(true)
+	p := &stubPlatformEngine{n: "test"}
+	key := "test:midturn-history"
+	state := sameSenderAppendState(e, key, sess, p, "u1")
+	state.busySession = e.sessions.GetOrCreateActive(key)
+
+	msg := &Message{SessionKey: key, UserID: "u1", Content: "再补充一句", ReplyCtx: "ctx-2"}
+	if ok := e.queueMessageForBusySession(p, msg, key, e.sessions); !ok {
+		t.Fatal("expected the message to be handled")
+	}
+
+	hist := state.busySession.GetHistory(0)
+	if len(hist) != 1 || hist[0].Role != "user" || hist[0].Content != "再补充一句" {
+		t.Fatalf("history = %+v, want one user entry for the appended message", hist)
+	}
+}
+
 func TestMidTurnAppend_OtherSenderStillQueues(t *testing.T) {
 	sess := newMidTurnTestSession("mt-2")
 	e := newMidTurnTestEngine(sess)
@@ -16669,7 +16689,7 @@ func TestMidTurnAppend_OtherSenderStillQueues(t *testing.T) {
 	state := sameSenderAppendState(e, key, sess, p, "u1")
 
 	msg := &Message{SessionKey: key, UserID: "u2", Content: "我是另一个人", ReplyCtx: "ctx-2"}
-	if ok := e.queueMessageForBusySession(p, msg, key); !ok {
+	if ok := e.queueMessageForBusySession(p, msg, key, e.sessions); !ok {
 		t.Fatal("expected the message to be handled")
 	}
 
@@ -16696,7 +16716,7 @@ func TestMidTurnAppend_DisabledKeepsQueueing(t *testing.T) {
 	state := sameSenderAppendState(e, key, sess, p, "u1")
 
 	msg := &Message{SessionKey: key, UserID: "u1", Content: "追加", ReplyCtx: "ctx-2"}
-	if ok := e.queueMessageForBusySession(p, msg, key); !ok {
+	if ok := e.queueMessageForBusySession(p, msg, key, e.sessions); !ok {
 		t.Fatal("expected the message to be handled")
 	}
 
@@ -16723,7 +16743,7 @@ func TestMidTurnAppend_SlashCommandStillQueues(t *testing.T) {
 	state := sameSenderAppendState(e, key, sess, p, "u1")
 
 	msg := &Message{SessionKey: key, UserID: "u1", Content: "/compact", ReplyCtx: "ctx-2"}
-	if ok := e.queueMessageForBusySession(p, msg, key); !ok {
+	if ok := e.queueMessageForBusySession(p, msg, key, e.sessions); !ok {
 		t.Fatal("expected the message to be handled")
 	}
 
@@ -16752,7 +16772,7 @@ func TestMidTurnAppend_NotifyDisabledSilencesAck(t *testing.T) {
 	state := sameSenderAppendState(e, key, sess, p, "u1")
 
 	msg := &Message{SessionKey: key, UserID: "u1", Content: "追加但不提示", ReplyCtx: "ctx-2"}
-	if ok := e.queueMessageForBusySession(p, msg, key); !ok {
+	if ok := e.queueMessageForBusySession(p, msg, key, e.sessions); !ok {
 		t.Fatal("expected the message to be handled")
 	}
 
