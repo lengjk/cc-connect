@@ -580,7 +580,8 @@ func TestOnRawMessage_QuotedInteractiveCardEnrichesMessageContent(t *testing.T) 
 	if got == nil {
 		t.Fatal("handler was not called")
 	}
-	expected := "引用 (type=interactiveCard): \"previous card answer\"\n\nplease continue"
+	expected := "[cc-quote type=interactiveCard chars=20 shown=20 truncated=0]\n" +
+		"[cc-quote-content]\nprevious card answer\n[/cc-quote-content]\n\nplease continue"
 	if got.Content != expected {
 		t.Errorf("message content = %q, want %q", got.Content, expected)
 	}
@@ -613,8 +614,8 @@ func TestOnRawMessage_OriginalMsgIDWithoutRepliedMsgDoesNotPanic(t *testing.T) {
 	if got == nil {
 		t.Fatal("handler was not called")
 	}
-	if !strings.Contains(got.Content, "originalMsgId=q-1") {
-		t.Errorf("message content = %q, want it to name originalMsgId=q-1", got.Content)
+	if !strings.Contains(got.Content, "original_msg_id=q-1") {
+		t.Errorf("message content = %q, want it to name original_msg_id=q-1", got.Content)
 	}
 	if !strings.Contains(got.Content, "type=unknown") {
 		t.Errorf("message content = %q, want type=unknown", got.Content)
@@ -1059,7 +1060,9 @@ func TestOnRawMessage_QuotedPictureWithEmptyBodyKeepsMessage(t *testing.T) {
 	if got == nil {
 		t.Fatal("handler was not called; quoted picture with empty body was dropped")
 	}
-	want := "引用 (originalMsgId=q1, senderId=u1, type=picture): [图1]\n\n（含 1 张图片：[图1] 来自引用）"
+	want := "[cc-quote original_msg_id=q1 original_sender_id=u1 type=picture chars=3 shown=3 truncated=0]\n" +
+		"[cc-quote-content]\n[图1]\n[/cc-quote-content]\n" +
+		"[cc-attachments]\n（含 1 张图片：[图1] 来自引用）\n[/cc-attachments]\n\n"
 	if got.Content != want {
 		t.Errorf("Content = %q, want %q", got.Content, want)
 	}
@@ -1102,7 +1105,8 @@ func TestOnRawMessage_QuotedTextIncludesMetadata(t *testing.T) {
 	if got == nil {
 		t.Fatal("handler was not called")
 	}
-	want := "引用 (originalMsgId=q-text, senderId=u-text, type=text): \"原文\"\n\n正文"
+	want := "[cc-quote original_msg_id=q-text original_sender_id=u-text type=text chars=2 shown=2 truncated=0]\n" +
+		"[cc-quote-content]\n原文\n[/cc-quote-content]\n\n正文"
 	if got.Content != want {
 		t.Errorf("Content = %q, want %q", got.Content, want)
 	}
@@ -1137,7 +1141,8 @@ func TestOnRawMessage_QuotedTextOmitsMissingMetadata(t *testing.T) {
 	if got == nil {
 		t.Fatal("handler was not called")
 	}
-	want := "引用 (type=text): \"原文\"\n\n正文"
+	want := "[cc-quote type=text chars=2 shown=2 truncated=0]\n" +
+		"[cc-quote-content]\n原文\n[/cc-quote-content]\n\n正文"
 	if got.Content != want {
 		t.Errorf("Content = %q, want %q", got.Content, want)
 	}
@@ -1177,7 +1182,9 @@ func TestOnRawMessage_QuotedRichTextDownloadsImages(t *testing.T) {
 	if got == nil {
 		t.Fatal("handler was not called")
 	}
-	want := "引用 (type=richText): \"看图 [图1] 完毕\"\n\n继续\n\n（含 1 张图片：[图1] 来自引用）"
+	want := "[cc-quote type=richText chars=9 shown=9 truncated=0]\n" +
+		"[cc-quote-content]\n看图 [图1] 完毕\n[/cc-quote-content]\n" +
+		"[cc-attachments]\n（含 1 张图片：[图1] 来自引用）\n[/cc-attachments]\n\n继续"
 	if got.Content != want {
 		t.Errorf("Content = %q, want %q", got.Content, want)
 	}
@@ -1244,7 +1251,9 @@ func TestOnRawMessage_QuotedAttachmentsPrecedeBodyAttachments(t *testing.T) {
 	if got == nil {
 		t.Fatal("handler was not called")
 	}
-	want := "引用 (type=picture): [图1]\n\n正文 [图2]\n\n（含 2 张图片：[图1] 来自引用；[图2] 来自本条）"
+	want := "[cc-quote type=picture chars=3 shown=3 truncated=0]\n" +
+		"[cc-quote-content]\n[图1]\n[/cc-quote-content]\n" +
+		"[cc-attachments]\n（含 2 张图片：[图1] 来自引用；[图2] 来自本条）\n[/cc-attachments]\n\n正文 [图2]"
 	if got.Content != want {
 		t.Errorf("Content = %q, want %q", got.Content, want)
 	}
@@ -1311,7 +1320,9 @@ func TestOnRawMessage_FailedQuotedImageKeepsNumberAlignment(t *testing.T) {
 	if got == nil {
 		t.Fatal("handler was not called")
 	}
-	want := "引用 (type=picture): [图1]\n\n正文 [图2]\n\n（含 1 张图片：[图2] 来自本条）"
+	want := "[cc-quote type=picture chars=3 shown=3 truncated=0]\n" +
+		"[cc-quote-content]\n[图1]\n[/cc-quote-content]\n" +
+		"[cc-attachments]\n（含 1 张图片：[图2] 来自本条）\n[/cc-attachments]\n\n正文 [图2]"
 	if got.Content != want {
 		t.Errorf("Content = %q, want %q", got.Content, want)
 	}
@@ -2161,7 +2172,9 @@ func TestOnRawMessage_QuotedFileRendersNumberedPlaceholder(t *testing.T) {
 	if got == nil {
 		t.Fatal("handler was not called")
 	}
-	want := "引用 (originalMsgId=q-file, type=file): [文件1] 制度.pdf\n\n继续\n\n（含 1 个文件：[文件1] 来自引用）"
+	want := "[cc-quote original_msg_id=q-file type=file chars=11 shown=11 truncated=0]\n" +
+		"[cc-quote-content]\n[文件1] 制度.pdf\n[/cc-quote-content]\n" +
+		"[cc-attachments]\n（含 1 个文件：[文件1] 来自引用）\n[/cc-attachments]\n\n继续"
 	if got.Content != want {
 		t.Errorf("Content = %q, want %q", got.Content, want)
 	}
@@ -2667,7 +2680,8 @@ func TestOnRawMessage_RichTextWithReplyEnrichesContent(t *testing.T) {
 	if got == nil {
 		t.Fatal("handler was not called for richText reply message")
 	}
-	expected := "引用 (type=text): \"what about the bug?\"\n\nplease check this"
+	expected := "[cc-quote type=text chars=19 shown=19 truncated=0]\n" +
+		"[cc-quote-content]\nwhat about the bug?\n[/cc-quote-content]\n\nplease check this"
 	if got.Content != expected {
 		t.Errorf("message content = %q, want %q", got.Content, expected)
 	}
@@ -2828,21 +2842,25 @@ func TestDeliver_InsertsAtUsersLine(t *testing.T) {
 	}
 
 	// With a quoted block, the mention line goes between quote and body.
-	quoted := &core.Message{Content: "引用 (originalMsgId=m1, type=text): \"原文\"\n\n看看这个问题"}
+	quoted := &core.Message{Content: "[cc-quote original_msg_id=m1 type=text]\n" +
+		"[cc-quote-content]\n原文\n[/cc-quote-content]\n\n看看这个问题"}
 	p.deliver(quoted, &chatbot.BotCallbackDataModel{AtUsers: []chatbot.BotCallbackDataAtUserModel{
 		{StaffId: "1003"},
 	}})
-	want := "引用 (originalMsgId=m1, type=text): \"原文\"\n\n[@: 1003]看看这个问题"
+	want := "[cc-quote original_msg_id=m1 type=text]\n" +
+		"[cc-quote-content]\n原文\n[/cc-quote-content]\n\n[@: 1003]看看这个问题"
 	if quoted.Content != want {
 		t.Errorf("quoted content = %q, want %q", quoted.Content, want)
 	}
 
 	// Blanks left where an @ was stripped out are removed.
-	spaced := &core.Message{Content: "引用 (originalMsgId=m1, type=text): \"原文\"\n\n   测试引用"}
+	spaced := &core.Message{Content: "[cc-quote original_msg_id=m1 type=text]\n" +
+		"[cc-quote-content]\n原文\n[/cc-quote-content]\n\n   测试引用"}
 	p.deliver(spaced, &chatbot.BotCallbackDataModel{AtUsers: []chatbot.BotCallbackDataAtUserModel{
 		{StaffId: "1004"},
 	}})
-	want = "引用 (originalMsgId=m1, type=text): \"原文\"\n\n[@: 1004]测试引用"
+	want = "[cc-quote original_msg_id=m1 type=text]\n" +
+		"[cc-quote-content]\n原文\n[/cc-quote-content]\n\n[@: 1004]测试引用"
 	if spaced.Content != want {
 		t.Errorf("spaced content = %q, want %q", spaced.Content, want)
 	}
