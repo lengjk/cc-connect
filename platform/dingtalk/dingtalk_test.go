@@ -718,8 +718,9 @@ func TestBuildQuotedReply_EmptyTextQuoteStillEmitsLine(t *testing.T) {
 	got := p.buildQuotedReply(&richTextContent{
 		IsReplyMsg: true,
 		RepliedMsg: &repliedMessage{MsgType: "text", Content: repliedContent},
-	}, "", "", nil)
-	want := "引用 (type=text): [text]"
+	}, "", "", "", nil)
+	want := "[cc-quote type=text chars=6 shown=6 truncated=0]\n" +
+		"[cc-quote-content]\n[text]\n[/cc-quote-content]\n\n"
 	if got.Text != want {
 		t.Errorf("Text = %q, want %q", got.Text, want)
 	}
@@ -746,8 +747,9 @@ func TestBuildQuotedReply_OriginalMsgIDWithoutRepliedMsg(t *testing.T) {
 	got := p.buildQuotedReply(&richTextContent{
 		Content:       " 再看一下",
 		OriginalMsgID: "msg4oowjZ63==",
-	}, " 再看一下", "", nil)
-	want := "引用 (originalMsgId=msg4oowjZ63==, type=unknown): [内容未下发，可按 originalMsgId 反查]\n\n 再看一下"
+	}, " 再看一下", "", "", nil)
+	want := "[cc-quote original_msg_id=msg4oowjZ63== type=unknown]\n" +
+		"[cc-quote-content]\n[内容未下发，可按 original_msg_id 反查]\n[/cc-quote-content]\n\n再看一下"
 	if got.Text != want {
 		t.Errorf("Text = %q, want %q", got.Text, want)
 	}
@@ -755,8 +757,9 @@ func TestBuildQuotedReply_OriginalMsgIDWithoutRepliedMsg(t *testing.T) {
 
 func TestBuildQuotedReply_OriginalMsgIDWithoutBody(t *testing.T) {
 	p := &Platform{}
-	got := p.buildQuotedReply(&richTextContent{OriginalMsgID: "m1"}, "", "", nil)
-	want := "引用 (originalMsgId=m1, type=unknown): [内容未下发，可按 originalMsgId 反查]"
+	got := p.buildQuotedReply(&richTextContent{OriginalMsgID: "m1"}, "", "", "", nil)
+	want := "[cc-quote original_msg_id=m1 type=unknown]\n" +
+		"[cc-quote-content]\n[内容未下发，可按 original_msg_id 反查]\n[/cc-quote-content]\n\n"
 	if got.Text != want {
 		t.Errorf("Text = %q, want %q", got.Text, want)
 	}

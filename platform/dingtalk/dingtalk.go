@@ -65,7 +65,14 @@ type repliedTextContent struct {
 	Text string `json:"text"`
 }
 
-const maxQuotedMessageRunes = 4000
+// 引用原文按类型限额：普通文本短，卡片（往往是小佳自己的长答复）稍长。
+// 旧值 4000 会把判定和正文挤出注意力，这里收紧到 800/1200。
+const (
+	maxQuotedMessageRunes = 1200
+	maxQuotedTextRunes    = 800
+	maxQuotedCardRunes    = 1200
+	maxQuotedAudioRunes   = 800
+)
 
 const (
 	defaultReactionEmoji        = "🤔Thinking"
@@ -346,7 +353,7 @@ func (p *Platform) onMessage(data *chatbot.BotCallbackDataModel, richText *richT
 		if isQuotedReply(richText) {
 			slog.Debug("dingtalk: reply message detected in richText", "msgType", quotedMsgType(richText))
 		}
-		quoted := p.buildQuotedReply(richText, text, callbackRobotCode, bodyOccurrences)
+		quoted := p.buildQuotedReply(richText, text, callbackRobotCode, data.ChatbotUserId, bodyOccurrences)
 		// Quoted attachments come first: the quote line precedes the body, so
 		// the attachment order must match the left-to-right placeholder order.
 		allImages := make([]core.ImageAttachment, 0, len(quoted.Images)+len(images))
@@ -405,7 +412,7 @@ func (p *Platform) onMessage(data *chatbot.BotCallbackDataModel, richText *richT
 	if isQuotedReply(richText) {
 		slog.Debug("dingtalk: reply message detected", "msgType", quotedMsgType(richText))
 	}
-	quoted := p.buildQuotedReply(richText, messageContent, callbackRobotCode, nil)
+	quoted := p.buildQuotedReply(richText, messageContent, callbackRobotCode, data.ChatbotUserId, nil)
 
 	// Handle text messages (default)
 	msg := &core.Message{
@@ -491,14 +498,35 @@ func atUsersLine(data *chatbot.BotCallbackDataModel) string {
 	return "[@: " + strings.Join(ids, ",") + "]"
 }
 
+// mentionIDs is atUserIDs with the bot's own ID rendered as "bot", so the
+// mention order stays aligned and the hook can exclude itself by token.
+func mentionIDs(data *chatbot.BotCallbackDataModel) []string {
+	ids := atUserIDs(data)
+	if len(ids) == 0 {
+		return nil
+	}
+	bot := strings.TrimSpace(data.ChatbotUserId)
+	out := make([]string, len(ids))
+	for i, id := range ids {
+		if bot != "" && id == bot {
+			out[i] = "bot"
+		} else {
+			out[i] = id
+		}
+	}
+	return out
+}
+
 // deliver re-inserts the mention markers where DingTalk stripped the @ tokens
 // out of the body, then hands the message to the engine.
 func (p *Platform) deliver(msg *core.Message, data *chatbot.BotCallbackDataModel) {
 	// Built-in commands must start with "/" after the engine trims the blank
 	// DingTalk leaves behind, so leave them untouched instead of filling the
 	// mention back in.
-	if ids := atUserIDs(data); len(ids) > 0 && !core.IsBuiltinCommand(msg.Content) {
+	if ids := mentionIDs(data); len(ids) > 0 && !core.IsBuiltinCommand(msg.Content) {
 		msg.Content = insertMentions(msg.Content, ids)
+		// 没被槽位消费掉的前导空格（钉钉剥 @ 留下的）清掉。
+		msg.Content = strings.TrimLeft(msg.Content, " \t　")
 	}
 	p.handler(p, msg)
 }
@@ -547,6 +575,28 @@ func mentionTokens(ids []string) []string {
 	return tokens
 }
 
+// splitStructuredContent separates the leading [cc-…] blocks from the body.
+// head includes the separator newlines so the blank line before the body is
+// preserved; body is what follows.
+func splitStructuredContent(content string) (head, body string, ok bool) {
+	lines := strings.Split(content, "\n")
+	last := -1
+	for i, line := range lines {
+		line = strings.TrimSuffix(line, "\r")
+		if line == "[/cc-quote-content]" || line == "[/cc-attachments]" {
+			last = i
+		}
+	}
+	if last < 0 {
+		return "", content, false
+	}
+	j := last + 1
+	for j < len(lines) && strings.TrimSpace(lines[j]) == "" {
+		j++
+	}
+	return strings.Join(lines[:j], "\n") + "\n", strings.Join(lines[j:], "\n"), true
+}
+
 // insertMentions re-inserts mention markers at the positions DingTalk stripped
 // them from. The stripped @ leaves its surrounding blank behind, so a leading,
 // trailing, or doubled internal blank marks where the mention sat. Markers are
@@ -559,20 +609,12 @@ func insertMentions(content string, ids []string) string {
 	}
 	joined := strings.Join(mentionTokens(ids), " ")
 
-	if strings.HasPrefix(content, "引用 ") {
-		// Quoted content with text ends with a closing quote followed by a
-		// blank line; the body is what follows that separator.
-		if idx := strings.Index(content, "\"\n\n"); idx >= 0 {
-			at := idx + len("\"\n\n")
-			return content[:at] + insertMentions(content[at:], ids)
-		}
-		// Placeholder-only quote (e.g. a quoted picture) has no closing quote.
-		if idx := strings.Index(content, "\n\n"); idx >= 0 {
-			at := idx + 2
-			return content[:at] + insertMentions(content[at:], ids)
-		}
-		return content + " " + joined
+	// 新结构化格式：只在 [cc-quote-content]/[cc-attachments] 之后的正文里插，
+	// 不能动前面的结构行。head 含分隔空行，原样保留。
+	if head, body, ok := splitStructuredContent(content); ok {
+		return head + insertMentions(body, ids)
 	}
+
 	if strings.TrimSpace(content) == "" {
 		return joined
 	}
@@ -1879,17 +1921,35 @@ type quotedResult struct {
 	Audio       *core.AudioAttachment
 	Location    *core.LocationAttachment
 	Occurrences attachmentOccurrences
+	// OriginalChars/Truncated describe the quote text before the type limit,
+	// so the header can tell the model it is reading an excerpt.
+	OriginalChars int
+	Truncated     bool
 }
 
 // attachmentOccurrences records, per placeholder kind, whether each
 // placeholder (in left-to-right order) produced a mounted attachment.
 type attachmentOccurrences map[string][]bool
 
-// buildQuotedReply prepends the quoted line to bodyText, collects quoted
-// attachments and appends an attachment note when anything was mounted.
+// buildQuotedReply assembles the machine-readable quote blocks followed by
+// the user's body. Layout:
+//
+//	[cc-quote original_msg_id=… original_sender_id=… type=… …]
+//	[cc-quote-content]
+//	…
+//	[/cc-quote-content]
+//	[cc-attachments]        (only when something was mounted)
+//	…
+//	[/cc-attachments]
+//
+//	body
+//
+// The body is the remainder after these blocks and is never wrapped.
 // bodyOccurrences describes placeholders already present in bodyText (e.g.
-// inline richText images) so numbering in the note matches the final text.
-func (p *Platform) buildQuotedReply(richText *richTextContent, bodyText, robotCode string, bodyOccurrences attachmentOccurrences) quotedResult {
+// inline richText images) so numbering in the attachment note matches the
+// final text.
+func (p *Platform) buildQuotedReply(richText *richTextContent, bodyText, robotCode, botID string, bodyOccurrences attachmentOccurrences) quotedResult {
+	bodyText = escapeStructuredLines(strings.TrimLeft(bodyText, " \t　"))
 	result := quotedResult{Text: bodyText}
 	if !isQuotedReply(richText) {
 		return result
@@ -1898,17 +1958,14 @@ func (p *Platform) buildQuotedReply(richText *richTextContent, bodyText, robotCo
 	msg := richText.RepliedMsg
 	if msg == nil {
 		// DingTalk named the quoted message but omitted its content entirely:
-		// video quotes carry no repliedMsg and no media metadata at all. Emit a
-		// quote line with the ID so the agent knows what was quoted and can
-		// resolve the content by ID.
-		line := fmt.Sprintf("引用 (originalMsgId=%s, type=unknown): [内容未下发，可按 originalMsgId 反查]", richText.OriginalMsgID)
-		if bodyText != "" {
-			result.Text = line + "\n\n" + bodyText
-		} else {
-			result.Text = line
-		}
+		// video quotes carry no repliedMsg and no media metadata at all. Keep
+		// the ID so the agent can resolve the content by ID.
+		header := formatQuoteHeader(richText.OriginalMsgID, nil, quotedResult{}, botID)
+		content := quoteContentBlock("[内容未下发，可按 original_msg_id 反查]")
+		result.Text = header + "\n" + content + "\n\n" + bodyText
 		return result
 	}
+
 	quoted := p.collectQuotedContent(msg, robotCode)
 	if quoted.Text == "" {
 		quoted.Text = p.quotedPlaceholder(msg)
@@ -1917,15 +1974,86 @@ func (p *Platform) buildQuotedReply(richText *richTextContent, bodyText, robotCo
 		return result
 	}
 
-	parts := []string{p.formatQuotedLine(msg, quoted.Text)}
-	if bodyText != "" {
-		parts = append(parts, bodyText)
+	contentText := quoted.Text
+	headerQuoted := quoted
+	if botID != "" && msg.SenderID == botID {
+		// Quoting Xiaojia's own answer: the long card is redundant (the model
+		// either has it in history or can look it up by ID), so omit it.
+		contentText = "（引用的是小佳自己的答复，已省略；需要时按 original_msg_id 反查）"
+		headerQuoted.Text = ""
+		headerQuoted.Truncated = false
 	}
+	header := formatQuoteHeader(richText.OriginalMsgID, msg, headerQuoted, botID)
+	parts := []string{header, quoteContentBlock(contentText)}
 	if note := buildAttachmentNoteOccurrences(quoted.Occurrences, bodyOccurrences); note != "" {
-		parts = append(parts, note)
+		parts = append(parts, "[cc-attachments]\n"+note+"\n[/cc-attachments]")
 	}
-	quoted.Text = strings.Join(parts, "\n\n")
+	quoted.Text = strings.Join(parts, "\n") + "\n\n" + bodyText
 	return quoted
+}
+
+// formatQuoteHeader renders the single machine-readable quote line.
+// originalMsgID is the top-level originalMsgId (always present); msg may be
+// nil when DingTalk omitted repliedMsg.
+func formatQuoteHeader(originalMsgID string, msg *repliedMessage, quoted quotedResult, botID string) string {
+	meta := make([]string, 0, 8)
+	id := originalMsgID
+	if id == "" && msg != nil {
+		id = msg.MsgID
+	}
+	if id != "" {
+		meta = append(meta, "original_msg_id="+sanitizeHeaderValue(id))
+	}
+	msgType := "unknown"
+	if msg != nil {
+		if msg.SenderID != "" {
+			meta = append(meta, "original_sender_id="+sanitizeHeaderValue(msg.SenderID))
+		}
+		if msg.MsgType != "" {
+			msgType = msg.MsgType
+		}
+	}
+	meta = append(meta, "type="+sanitizeHeaderValue(msgType))
+	if msg != nil && msg.CreatedAt > 0 {
+		ts := time.Unix(0, msg.CreatedAt*int64(time.Millisecond)).Format("2006-01-02 15:04:05")
+		meta = append(meta, `time="`+sanitizeHeaderValue(ts)+`"`)
+	}
+	if quoted.OriginalChars > 0 {
+		meta = append(meta, fmt.Sprintf("chars=%d", quoted.OriginalChars))
+		shown := len([]rune(quoted.Text))
+		if quoted.Truncated {
+			meta = append(meta, fmt.Sprintf("shown=%d truncated=1", shown))
+		} else {
+			meta = append(meta, fmt.Sprintf("shown=%d truncated=0", shown))
+		}
+	}
+	if botID != "" && msg != nil && msg.SenderID == botID {
+		meta = append(meta, "from=self")
+	}
+	return "[cc-quote " + strings.Join(meta, " ") + "]"
+}
+
+// sanitizeHeaderValue keeps the header single-line and bracket-balanced.
+func sanitizeHeaderValue(s string) string {
+	return strings.NewReplacer("\n", " ", "\r", " ", "]", "", `"`, "").Replace(s)
+}
+
+// quoteContentBlock wraps quoted text in explicit markers. Lines starting
+// with "[cc-" are escaped so user-authored text cannot forge a block.
+func quoteContentBlock(text string) string {
+	return "[cc-quote-content]\n" + escapeStructuredLines(text) + "\n[/cc-quote-content]"
+}
+
+// escapeStructuredLines prefixes a space to lines that could otherwise be
+// mistaken for a structured [cc-…] line.
+func escapeStructuredLines(s string) string {
+	lines := strings.Split(s, "\n")
+	for i, line := range lines {
+		if strings.HasPrefix(line, "[cc-") {
+			lines[i] = " " + line
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 // collectQuotedContent resolves the display text and attachments for a quoted
@@ -1938,9 +2066,9 @@ func (p *Platform) collectQuotedContent(msg *repliedMessage, robotCode string) q
 
 	switch msg.MsgType {
 	case "text":
-		result.Text = truncateQuotedText(p.extractQuotedTextMessageText(msg.Content), maxQuotedMessageRunes)
+		result.Text = p.extractQuotedTextMessageText(msg.Content)
 	case "interactiveCard":
-		result.Text = truncateQuotedText(p.extractInteractiveCardQuotedText(msg.Content), maxQuotedMessageRunes)
+		result.Text = p.extractInteractiveCardQuotedText(msg.Content)
 	case "picture", "image":
 		result.Text = "[图]"
 		mounted := false
@@ -1988,7 +2116,6 @@ func (p *Platform) collectQuotedContent(msg *repliedMessage, robotCode string) q
 	case "richText":
 		var mounted []bool
 		result.Text, result.Images, mounted = p.collectQuotedRichText(msg.Content, robotCode)
-		result.Text = truncateQuotedText(result.Text, maxQuotedMessageRunes)
 		result.Occurrences["图"] = mounted
 	default:
 		result.Text = p.quotedPlaceholder(msg)
@@ -1999,8 +2126,36 @@ func (p *Platform) collectQuotedContent(msg *repliedMessage, robotCode string) q
 	if result.Text == "" {
 		result.Text = p.quotedPlaceholder(msg)
 	}
+	applyQuoteLimit(&result, msg.MsgType)
 
 	return result
+}
+
+// quoteLimitFor caps the quoted text per message type. Normal problem
+// descriptions are short; the long ones are usually Xiaojia's own cards, so a
+// tighter budget keeps them from drowning out the decision and the question.
+func quoteLimitFor(msgType string) int {
+	switch msgType {
+	case "interactiveCard":
+		return maxQuotedCardRunes
+	case "audio":
+		return maxQuotedAudioRunes
+	default:
+		return maxQuotedTextRunes
+	}
+}
+
+// applyQuoteLimit records the original length and truncates to the type limit.
+func applyQuoteLimit(result *quotedResult, msgType string) {
+	if result == nil {
+		return
+	}
+	result.OriginalChars = len([]rune(result.Text))
+	limit := quoteLimitFor(msgType)
+	if result.OriginalChars > limit {
+		result.Text = truncateQuotedText(result.Text, limit)
+		result.Truncated = true
+	}
 }
 
 // collectQuotedRichText parses a quoted richText payload, preserving inline
