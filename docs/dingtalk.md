@@ -76,6 +76,7 @@ client_id = "dingxxxxxxxxxxxxxxx"
 client_secret = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
 reaction_emoji = "🤔Thinking"  # 可选：收到消息时贴的表情；设为 "none" 禁用
 done_emoji = "none"            # 可选：完成回复后贴的表情，例如 "🥳Done"；设为 "none" 禁用
+appended_emoji = "⏩Appended"  # 可选：中途追加到当前任务的消息上贴的表情；设为 "none" 禁用
 ```
 
 ### 2.4 处理状态表情
@@ -86,6 +87,7 @@ done_emoji = "none"            # 可选：完成回复后贴的表情，例如 "
 |--------|--------|------|
 | `reaction_emoji` | `🤔Thinking` | 收到用户消息并开始处理时添加，处理结束后会撤回；设为 `none` 可禁用 |
 | `done_emoji` | `none` | Agent 完成回复后添加，例如 `🥳Done`；设为 `none` 或不配置则禁用 |
+| `appended_emoji` | `⏩Appended` | 消息被中途追加到运行中的任务时添加，明确表示已并入当前任务；设为 `none` 可禁用 |
 
 ### 2.5 流式 AI 卡片（可选）
 

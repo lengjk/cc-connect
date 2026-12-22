@@ -185,12 +185,16 @@ func TestNewConfiguresReactionEmoji(t *testing.T) {
 	if p.doneEmoji != "" {
 		t.Fatalf("default doneEmoji = %q, want empty", p.doneEmoji)
 	}
+	if p.appendedEmoji != "⏩Appended" {
+		t.Fatalf("default appendedEmoji = %q, want %q", p.appendedEmoji, "⏩Appended")
+	}
 
 	plat, err = New(map[string]any{
 		"client_id":      "cid",
 		"client_secret":  "secret",
 		"reaction_emoji": "none",
 		"done_emoji":     "none",
+		"appended_emoji": "none",
 	})
 	if err != nil {
 		t.Fatalf("New() with disabled emoji error = %v", err)
@@ -202,19 +206,23 @@ func TestNewConfiguresReactionEmoji(t *testing.T) {
 	if p.doneEmoji != "" {
 		t.Fatalf("disabled doneEmoji = %q, want empty", p.doneEmoji)
 	}
+	if p.appendedEmoji != "" {
+		t.Fatalf("disabled appendedEmoji = %q, want empty", p.appendedEmoji)
+	}
 
 	plat, err = New(map[string]any{
 		"client_id":      "cid",
 		"client_secret":  "secret",
 		"reaction_emoji": "🧠Working",
 		"done_emoji":     "🥳Done",
+		"appended_emoji": "⏩已追加",
 	})
 	if err != nil {
 		t.Fatalf("New() with custom emoji error = %v", err)
 	}
 	p = plat.(*Platform)
-	if p.reactionEmoji != "🧠Working" || p.doneEmoji != "🥳Done" {
-		t.Fatalf("emoji config = (%q, %q), want (🧠Working, 🥳Done)", p.reactionEmoji, p.doneEmoji)
+	if p.reactionEmoji != "🧠Working" || p.doneEmoji != "🥳Done" || p.appendedEmoji != "⏩已追加" {
+		t.Fatalf("emoji config = (%q, %q, %q), want (🧠Working, 🥳Done, ⏩已追加)", p.reactionEmoji, p.doneEmoji, p.appendedEmoji)
 	}
 }
 
@@ -1807,6 +1815,34 @@ func TestStartTypingAndDoneReaction(t *testing.T) {
 	}
 	if rt.calls[2].path != "/v1.0/robot/emotion/reply" || rt.calls[2].body["emotionName"] != "🥳Done" {
 		t.Fatalf("done call = (%s, %v), want reply 🥳Done", rt.calls[2].path, rt.calls[2].body["emotionName"])
+	}
+}
+
+func TestAddAppendedReaction(t *testing.T) {
+	rt := &fakeDingTalkEmotionRT{}
+	p := &Platform{
+		clientID:      "cid",
+		clientSecret:  "secret",
+		robotCode:     "robot-code",
+		appendedEmoji: "⏩Appended",
+		httpClient:    &http.Client{Transport: rt},
+	}
+	rc := replyContext{messageID: "msg-append", conversationId: "conv-1"}
+
+	p.AddAppendedReaction(rc)
+
+	if len(rt.calls) != 1 {
+		t.Fatalf("HTTP emotion calls = %d, want 1", len(rt.calls))
+	}
+	call := rt.calls[0]
+	if call.path != "/v1.0/robot/emotion/reply" {
+		t.Fatalf("path = %q, want /v1.0/robot/emotion/reply", call.path)
+	}
+	if call.body["openMsgId"] != "msg-append" {
+		t.Errorf("openMsgId = %v, want msg-append", call.body["openMsgId"])
+	}
+	if call.body["emotionName"] != "⏩Appended" {
+		t.Errorf("emotionName = %v, want ⏩Appended", call.body["emotionName"])
 	}
 }
 

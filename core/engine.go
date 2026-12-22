@@ -4813,6 +4813,12 @@ func (e *Engine) appendToRunningTurnLocked(state *interactiveState, p Platform, 
 		Timestamp:      time.Now(),
 	})
 	runMessageAccepted(msg)
+	// Platforms with emoji reactions acknowledge the appended message itself,
+	// so the sender can see it was folded into the running turn even when the
+	// text notice is disabled.
+	if reacter, ok := p.(AppendedReactionSender); ok {
+		go reacter.AddAppendedReaction(msg.ReplyCtx)
+	}
 	slog.Info("message appended to running turn",
 		"session", msg.SessionKey,
 		"user", msg.UserName,
