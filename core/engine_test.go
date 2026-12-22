@@ -19700,10 +19700,6 @@ func TestMidTurnAppend_SameSenderInjectsInsteadOfQueueing(t *testing.T) {
 	if queued != 0 {
 		t.Fatalf("pendingMessages = %d, want 0 (message was appended, not queued)", queued)
 	}
-
-	if sent := p.getSent(); len(sent) == 0 {
-		t.Error("expected an ack reply for the appended message")
-	}
 }
 
 func TestMidTurnAppend_RecordsAppendedMessageInHistory(t *testing.T) {
@@ -19851,12 +19847,10 @@ func TestMidTurnAppend_SlashCommandStillQueues(t *testing.T) {
 	}
 }
 
-func TestMidTurnAppend_NotifyDisabledSilencesAck(t *testing.T) {
+func TestMidTurnAppend_NoNoticeByDefault(t *testing.T) {
 	sess := newMidTurnTestSession("mt-5")
 	e := newMidTurnTestEngine(sess)
 	e.SetMidTurnAppend(true)
-	no := false
-	e.SetMidTurnAppendNotify(&no)
 	p := &stubPlatformEngine{n: "test"}
 	key := "test:midturn-nonotify"
 	state := sameSenderAppendState(e, key, sess, p, "u1")
@@ -19879,7 +19873,7 @@ func TestMidTurnAppend_NotifyDisabledSilencesAck(t *testing.T) {
 		t.Fatalf("pendingMessages = %d, want 0", queued)
 	}
 	if sent := p.getSent(); len(sent) != 0 {
-		t.Errorf("ack should be suppressed, got replies: %v", sent)
+		t.Errorf("no notice should be sent by default, got replies: %v", sent)
 	}
 }
 
@@ -19899,8 +19893,6 @@ func TestMidTurnAppend_AddsReactionToAppendedMessage(t *testing.T) {
 	sess := newMidTurnTestSession("mt-reaction")
 	e := newMidTurnTestEngine(sess)
 	e.SetMidTurnAppend(true)
-	no := false
-	e.SetMidTurnAppendNotify(&no)
 	p := &appendedReactionPlatform{
 		stubPlatformEngine: stubPlatformEngine{n: "dingtalk"},
 		reactions:          make(chan any, 1),
