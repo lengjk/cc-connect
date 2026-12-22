@@ -1818,7 +1818,7 @@ func TestStartTypingAndDoneReaction(t *testing.T) {
 	}
 }
 
-func TestAddAppendedReaction(t *testing.T) {
+func TestStartAppendedReaction(t *testing.T) {
 	rt := &fakeDingTalkEmotionRT{}
 	p := &Platform{
 		clientID:      "cid",
@@ -1829,8 +1829,7 @@ func TestAddAppendedReaction(t *testing.T) {
 	}
 	rc := replyContext{messageID: "msg-append", conversationId: "conv-1"}
 
-	p.AddAppendedReaction(rc)
-
+	stop := p.StartAppendedReaction(rc)
 	if len(rt.calls) != 1 {
 		t.Fatalf("HTTP emotion calls = %d, want 1", len(rt.calls))
 	}
@@ -1843,6 +1842,18 @@ func TestAddAppendedReaction(t *testing.T) {
 	}
 	if call.body["emotionName"] != "✍️收到补充" {
 		t.Errorf("emotionName = %v, want ✍️收到补充", call.body["emotionName"])
+	}
+
+	stop()
+	if len(rt.calls) != 2 {
+		t.Fatalf("HTTP emotion calls after stop = %d, want 2", len(rt.calls))
+	}
+	recall := rt.calls[1]
+	if recall.path != "/v1.0/robot/emotion/recall" {
+		t.Fatalf("recall path = %q, want /v1.0/robot/emotion/recall", recall.path)
+	}
+	if recall.body["openMsgId"] != "msg-append" || recall.body["emotionName"] != "✍️收到补充" {
+		t.Errorf("recall body = %#v, want msg-append with ✍️收到补充", recall.body)
 	}
 }
 
