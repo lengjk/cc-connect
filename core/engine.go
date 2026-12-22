@@ -482,11 +482,8 @@ type Engine struct {
 	// until the turn ends. Off by default; requires a CLI that understands
 	// the "priority" field on user messages.
 	midTurnAppend bool
-	// midTurnAppendNotify controls the ack message after a successful append.
-	// nil means notify (default); an explicit false silences it.
-	midTurnAppendNotify *bool
-	// midTurnAppendNotice overrides the ack text after a successful append.
-	// Empty uses the localized default.
+	// midTurnAppendNotice is the optional ack text sent after a successful
+	// append. Empty means no text notice is sent.
 	midTurnAppendNotice string
 	// dropEmptyMessages discards messages with no text and no attachments
 	// (e.g. a bare @ mention). nil means drop (default); an explicit false
@@ -1962,19 +1959,8 @@ func (e *Engine) SetMidTurnAppend(enabled bool) {
 	e.midTurnAppend = enabled
 }
 
-// SetMidTurnAppendNotify controls whether appending a message to the running
-// turn sends an acknowledgment. nil (the default) notifies; an explicit false
-// silences it.
-func (e *Engine) SetMidTurnAppendNotify(notify *bool) {
-	e.midTurnAppendNotify = notify
-}
-
-func (e *Engine) midTurnAppendNotifies() bool {
-	return e.midTurnAppendNotify == nil || *e.midTurnAppendNotify
-}
-
-// SetMidTurnAppendNotice overrides the acknowledgment text sent after a
-// message is appended to the running turn. Empty restores the localized default.
+// SetMidTurnAppendNotice sets the optional acknowledgment text sent after a
+// message is appended to the running turn. Empty disables the text notice.
 func (e *Engine) SetMidTurnAppendNotice(text string) {
 	e.midTurnAppendNotice = strings.TrimSpace(text)
 }
@@ -4886,12 +4872,8 @@ func (e *Engine) appendToRunningTurnLocked(state *interactiveState, p Platform, 
 		"user", msg.UserName,
 		"msg_id", msg.MessageID,
 	)
-	if e.midTurnAppendNotifies() {
-		notice := e.midTurnAppendNotice
-		if notice == "" {
-			notice = e.i18n.T(MsgMidTurnAppended)
-		}
-		e.reply(p, msg.ReplyCtx, notice)
+	if e.midTurnAppendNotice != "" {
+		e.reply(p, msg.ReplyCtx, e.midTurnAppendNotice)
 	}
 	return true
 }

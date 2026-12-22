@@ -257,18 +257,9 @@ func resolveMidTurnAppend(proj *config.ProjectConfig, global *bool) bool {
 	return false
 }
 
-// resolveMidTurnAppendNotify returns the effective ack setting. A project-level
-// value overrides the process-wide default; nil means notify.
-func resolveMidTurnAppendNotify(proj *config.ProjectConfig, global *bool) *bool {
-	if proj != nil && proj.MidTurnAppendNotify != nil {
-		return proj.MidTurnAppendNotify
-	}
-	return global
-}
-
 // resolveMidTurnAppendNotice returns the effective ack text. A non-empty
-// project-level value overrides the process-wide default; empty uses the
-// localized built-in notice.
+// project-level value overrides the process-wide default; empty means no text
+// notice is sent.
 func resolveMidTurnAppendNotice(proj *config.ProjectConfig, global string) string {
 	if proj != nil && strings.TrimSpace(proj.MidTurnAppendNotice) != "" {
 		return strings.TrimSpace(proj.MidTurnAppendNotice)
@@ -860,7 +851,6 @@ func main() {
 		engine.SetResetOnIdle(resetIdle)
 		engine.SetResetOnIdleNotify(proj.ResetOnIdleNotify)
 		engine.SetMidTurnAppend(resolveMidTurnAppend(&proj, cfg.MidTurnAppend))
-		engine.SetMidTurnAppendNotify(resolveMidTurnAppendNotify(&proj, cfg.MidTurnAppendNotify))
 		engine.SetMidTurnAppendNotice(resolveMidTurnAppendNotice(&proj, cfg.MidTurnAppendNotice))
 		engine.SetDropEmptyMessages(resolveDropEmptyMessages(&proj, cfg.DropEmptyMessages))
 		placeholderText, placeholderFile := resolveEmptyMessagePlaceholder(&proj, cfg)
@@ -2064,7 +2054,6 @@ func reloadConfig(configPath, projName string, engine *core.Engine) (*core.Confi
 	resetIdle, defaulted := resolveResetOnIdle(proj.ResetOnIdleMins)
 	engine.SetResetOnIdle(resetIdle)
 	engine.SetMidTurnAppend(resolveMidTurnAppend(proj, cfg.MidTurnAppend))
-	engine.SetMidTurnAppendNotify(resolveMidTurnAppendNotify(proj, cfg.MidTurnAppendNotify))
 	engine.SetMidTurnAppendNotice(resolveMidTurnAppendNotice(proj, cfg.MidTurnAppendNotice))
 	engine.SetDropEmptyMessages(resolveDropEmptyMessages(proj, cfg.DropEmptyMessages))
 	placeholderText, placeholderFile := resolveEmptyMessagePlaceholder(proj, cfg)

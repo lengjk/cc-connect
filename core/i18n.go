@@ -222,7 +222,6 @@ const (
 	MsgPreviousProcessing          MsgKey = "previous_processing"
 	MsgQueueFull                   MsgKey = "queue_full"
 	MsgMessageQueued               MsgKey = "message_queued"
-	MsgMidTurnAppended             MsgKey = "midturn_appended"
 	MsgAgentIdleTimeout            MsgKey = "agent_idle_timeout"
 	MsgQueuedMessageTimedOut       MsgKey = "queued_message_timed_out"
 	MsgNoToolsAllowed              MsgKey = "no_tools_allowed"
@@ -1167,13 +1166,6 @@ var messages = map[MsgKey]map[Language]string{
 		LangTraditionalChinese: "⏳ 上一個請求仍在處理中。使用 `/ps <訊息>` 可向正在執行的任務追加補充資訊。",
 		LangJapanese:           "⏳ 前のリクエストを処理中です。`/ps <メッセージ>` で実行中のタスクに補足情報を送れます。",
 		LangSpanish:            "⏳ La solicitud anterior aún se está procesando. Use `/ps <mensaje>` para enviar un P.S. a la tarea en curso.",
-	},
-	MsgMidTurnAppended: {
-		LangEnglish:            "✍️ Got your supplement.",
-		LangChinese:            "✍️ 收到补充",
-		LangTraditionalChinese: "✍️ 收到補充",
-		LangJapanese:           "✍️ 補足を受け取りました。",
-		LangSpanish:            "✍️ Recibido tu complemento.",
 	},
 	MsgMessageQueued: {
 		LangEnglish:            "📬 Message received — will process after the current task finishes.",
