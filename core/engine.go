@@ -10399,21 +10399,6 @@ func (e *Engine) backgroundCommandsAvailableForChat(msg *Message) bool {
 	return sessions != nil && sessions.LaneCount(baseKey) > 0
 }
 
-// IsBuiltinCommand reports whether text is an invocation of a built-in
-// slash command, ignoring surrounding whitespace and extra arguments.
-func IsBuiltinCommand(text string) bool {
-	text = strings.TrimSpace(text)
-	if !strings.HasPrefix(text, "/") {
-		return false
-	}
-	parts := splitCommandArgs(text)
-	if len(parts) == 0 {
-		return false
-	}
-	cmd := strings.ToLower(strings.TrimPrefix(parts[0], "/"))
-	return matchPrefix(cmd, builtinCommands) != ""
-}
-
 func (e *Engine) cmdPs(p Platform, msg *Message, args []string) {
 	text := strings.TrimSpace(strings.Join(args, " "))
 	if text == "" {
@@ -11067,6 +11052,7 @@ func matchPrefix(prefix string, candidates []struct {
 // from slash messages (skills, custom or unknown commands) that still reach
 // the agent.
 func IsBuiltinCommand(text string) bool {
+	text = strings.TrimSpace(text)
 	if !strings.HasPrefix(text, "/") {
 		return false
 	}
@@ -15825,15 +15811,15 @@ func (e *Engine) cmdStop(p Platform, msg *Message) {
 				return
 			}
 		}
-			if sideStopped {
-				e.reply(p, msg.ReplyCtx, e.i18n.T(MsgExecutionStopped))
+		if sideStopped {
+			e.reply(p, msg.ReplyCtx, e.i18n.T(MsgExecutionStopped))
+			return
+		}
+		if platform, chatID, err := parseSessionKeyParts(msg.SessionKey); err == nil {
+			if n := e.stopRelayTurns(platform, chatID); n > 0 {
+				e.reply(p, msg.ReplyCtx, e.i18n.T(MsgRelayExecutionStopped))
 				return
 			}
-			if platform, chatID, err := parseSessionKeyParts(msg.SessionKey); err == nil {
-				if n := e.stopRelayTurns(platform, chatID); n > 0 {
-					e.reply(p, msg.ReplyCtx, e.i18n.T(MsgRelayExecutionStopped))
-					return
-				}
 		}
 		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgNoExecution))
 		return
