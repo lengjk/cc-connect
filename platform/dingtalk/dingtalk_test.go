@@ -185,8 +185,8 @@ func TestNewConfiguresReactionEmoji(t *testing.T) {
 	if p.doneEmoji != "" {
 		t.Fatalf("default doneEmoji = %q, want empty", p.doneEmoji)
 	}
-	if p.appendedEmoji != "⏩Appended" {
-		t.Fatalf("default appendedEmoji = %q, want %q", p.appendedEmoji, "⏩Appended")
+	if p.appendedEmoji != "✍️收到补充" {
+		t.Fatalf("default appendedEmoji = %q, want %q", p.appendedEmoji, "✍️收到补充")
 	}
 
 	plat, err = New(map[string]any{
@@ -1824,7 +1824,7 @@ func TestAddAppendedReaction(t *testing.T) {
 		clientID:      "cid",
 		clientSecret:  "secret",
 		robotCode:     "robot-code",
-		appendedEmoji: "⏩Appended",
+		appendedEmoji: "✍️收到补充",
 		httpClient:    &http.Client{Transport: rt},
 	}
 	rc := replyContext{messageID: "msg-append", conversationId: "conv-1"}
@@ -1841,8 +1841,8 @@ func TestAddAppendedReaction(t *testing.T) {
 	if call.body["openMsgId"] != "msg-append" {
 		t.Errorf("openMsgId = %v, want msg-append", call.body["openMsgId"])
 	}
-	if call.body["emotionName"] != "⏩Appended" {
-		t.Errorf("emotionName = %v, want ⏩Appended", call.body["emotionName"])
+	if call.body["emotionName"] != "✍️收到补充" {
+		t.Errorf("emotionName = %v, want ✍️收到补充", call.body["emotionName"])
 	}
 }
 

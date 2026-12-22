@@ -78,7 +78,7 @@ const (
 
 const (
 	defaultReactionEmoji        = "🤔Thinking"
-	defaultAppendedEmoji        = "⏩Appended"
+	defaultAppendedEmoji        = "✍️收到补充"
 	customTextEmotionID         = "2659900"
 	customTextEmotionBackground = "im_bg_1"
 	cardTitleMaxRunes           = 20

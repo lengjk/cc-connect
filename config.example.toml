@@ -1359,8 +1359,8 @@ app_secret = "your-feishu-app-secret"
 #                                 # 收到消息时添加的表情回复（默认 "🤔Thinking"）；设为 "none" 可禁用
 # done_emoji = "none"             # Emotion when agent finishes a reply (e.g. "🥳Done"); set to "none" to disable
 #                                 # Agent 完成回复后添加的表情回复（如 "🥳Done"）；设为 "none" 可禁用
-# appended_emoji = "⏩Appended"    # Emotion marking a message appended to a running turn (default: "⏩Appended"); set to "none" to disable
-#                                 # 中途追加到当前任务的消息上添加的表情回复（默认 "⏩Appended"）；设为 "none" 可禁用
+# appended_emoji = "✍️收到补充"    # Emotion marking a message appended to a running turn (default: "✍️收到补充"); set to "none" to disable
+#                                 # 中途追加到当前任务的消息上添加的表情回复（默认 "✍️收到补充"）；设为 "none" 可禁用
 # Optional official AI card template. Requires Card.Instance.Write and Card.Streaming.Write.
 # 可选的钉钉官方 AI 卡片模板，需开通 Card.Instance.Write 和 Card.Streaming.Write 权限。
 # card_template_id = "02fcf2f4-5e02-4a85-b672-46d1f715543e.schema"
