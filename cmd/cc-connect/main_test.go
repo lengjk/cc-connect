@@ -761,6 +761,28 @@ func TestResolveMidTurnAppendNotify(t *testing.T) {
 	}
 }
 
+func TestResolveMidTurnAppendNotice(t *testing.T) {
+	cases := []struct {
+		name   string
+		proj   string
+		global string
+		want   string
+	}{
+		{"neither set", "", "", ""},
+		{"global only", "", "✍️ 收到补充", "✍️ 收到补充"},
+		{"project overrides global", "📝 记下了", "✍️ 收到补充", "📝 记下了"},
+		{"blank project falls back to global", "  ", "✍️ 收到补充", "✍️ 收到补充"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			proj := &config.ProjectConfig{MidTurnAppendNotice: tc.proj}
+			if got := resolveMidTurnAppendNotice(proj, tc.global); got != tc.want {
+				t.Fatalf("resolveMidTurnAppendNotice() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestResolveDropEmptyMessages(t *testing.T) {
 	tr, fa := true, false
 	cases := []struct {

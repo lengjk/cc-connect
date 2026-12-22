@@ -1525,17 +1525,26 @@ func (p *Platform) AddDoneReaction(rctx any) {
 	}
 }
 
-// AddAppendedReaction marks a message that was appended to a running turn so
-// the sender can see it was folded into the current task.
-func (p *Platform) AddAppendedReaction(rctx any) {
+// StartAppendedReaction marks a message that was appended to a running turn so
+// the sender can see it was folded into the current task. The returned stop
+// function recalls the emotion when the turn ends.
+func (p *Platform) StartAppendedReaction(rctx any) (stop func()) {
 	rc, ok := rctx.(replyContext)
 	if !ok || p.appendedEmoji == "" || rc.messageID == "" || rc.conversationId == "" {
-		return
+		return func() {}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := p.sendEmotion(ctx, rc, p.appendedEmoji, false); err != nil {
 		slog.Debug("dingtalk: add appended emotion failed", "error", err)
+		return func() {}
+	}
+	return func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := p.sendEmotion(ctx, rc, p.appendedEmoji, true); err != nil {
+			slog.Debug("dingtalk: recall appended emotion failed", "error", err)
+		}
 	}
 }
 

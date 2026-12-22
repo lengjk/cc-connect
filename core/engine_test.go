@@ -19886,10 +19886,13 @@ func TestMidTurnAppend_NotifyDisabledSilencesAck(t *testing.T) {
 type appendedReactionPlatform struct {
 	stubPlatformEngine
 	reactions chan any
+	recalled  chan struct{}
 }
 
-func (p *appendedReactionPlatform) AddAppendedReaction(replyCtx any) {
+func (p *appendedReactionPlatform) StartAppendedReaction(replyCtx any) func() {
 	p.reactions <- replyCtx
+	var once sync.Once
+	return func() { once.Do(func() { close(p.recalled) }) }
 }
 
 func TestMidTurnAppend_AddsReactionToAppendedMessage(t *testing.T) {
@@ -19901,9 +19904,10 @@ func TestMidTurnAppend_AddsReactionToAppendedMessage(t *testing.T) {
 	p := &appendedReactionPlatform{
 		stubPlatformEngine: stubPlatformEngine{n: "dingtalk"},
 		reactions:          make(chan any, 1),
+		recalled:           make(chan struct{}),
 	}
 	key := "test:midturn-reaction"
-	sameSenderAppendState(e, key, sess, p, "u1")
+	state := sameSenderAppendState(e, key, sess, p, "u1")
 
 	msg := &Message{SessionKey: key, UserID: "u1", Content: "追加的消息", ReplyCtx: "ctx-append"}
 	if ok := e.queueMessageForBusySession(p, msg, key); !ok {
@@ -19917,6 +19921,36 @@ func TestMidTurnAppend_AddsReactionToAppendedMessage(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("expected an appended reaction on the appended message")
+	}
+	select {
+	case <-p.recalled:
+		t.Fatal("appended reaction recalled before the turn ended")
+	default:
+	}
+
+	state.stopTypingIndicator()
+	select {
+	case <-p.recalled:
+	case <-time.After(time.Second):
+		t.Fatal("expected the appended reaction to be recalled when the turn ends")
+	}
+}
+
+func TestMidTurnAppend_CustomNotice(t *testing.T) {
+	sess := newMidTurnTestSession("mt-notice")
+	e := newMidTurnTestEngine(sess)
+	e.SetMidTurnAppend(true)
+	e.SetMidTurnAppendNotice("✍️ 收到啦")
+	p := &stubPlatformEngine{n: "test"}
+	key := "test:midturn-notice"
+	sameSenderAppendState(e, key, sess, p, "u1")
+
+	msg := &Message{SessionKey: key, UserID: "u1", Content: "补充", ReplyCtx: "ctx-notice"}
+	if ok := e.queueMessageForBusySession(p, msg, key); !ok {
+		t.Fatal("expected the message to be handled")
+	}
+	if sent := p.getSent(); len(sent) != 1 || sent[0] != "✍️ 收到啦" {
+		t.Fatalf("sent = %v, want custom notice", sent)
 	}
 }
 

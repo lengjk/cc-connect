@@ -266,6 +266,16 @@ func resolveMidTurnAppendNotify(proj *config.ProjectConfig, global *bool) *bool 
 	return global
 }
 
+// resolveMidTurnAppendNotice returns the effective ack text. A non-empty
+// project-level value overrides the process-wide default; empty uses the
+// localized built-in notice.
+func resolveMidTurnAppendNotice(proj *config.ProjectConfig, global string) string {
+	if proj != nil && strings.TrimSpace(proj.MidTurnAppendNotice) != "" {
+		return strings.TrimSpace(proj.MidTurnAppendNotice)
+	}
+	return strings.TrimSpace(global)
+}
+
 // resolveDropEmptyMessages returns the effective drop-empty-messages setting.
 // A project-level value overrides the process-wide default; nil means drop.
 func resolveDropEmptyMessages(proj *config.ProjectConfig, global *bool) *bool {
@@ -851,6 +861,7 @@ func main() {
 		engine.SetResetOnIdleNotify(proj.ResetOnIdleNotify)
 		engine.SetMidTurnAppend(resolveMidTurnAppend(&proj, cfg.MidTurnAppend))
 		engine.SetMidTurnAppendNotify(resolveMidTurnAppendNotify(&proj, cfg.MidTurnAppendNotify))
+		engine.SetMidTurnAppendNotice(resolveMidTurnAppendNotice(&proj, cfg.MidTurnAppendNotice))
 		engine.SetDropEmptyMessages(resolveDropEmptyMessages(&proj, cfg.DropEmptyMessages))
 		placeholderText, placeholderFile := resolveEmptyMessagePlaceholder(&proj, cfg)
 		engine.SetEmptyMessagePlaceholder(placeholderText)
@@ -2054,6 +2065,7 @@ func reloadConfig(configPath, projName string, engine *core.Engine) (*core.Confi
 	engine.SetResetOnIdle(resetIdle)
 	engine.SetMidTurnAppend(resolveMidTurnAppend(proj, cfg.MidTurnAppend))
 	engine.SetMidTurnAppendNotify(resolveMidTurnAppendNotify(proj, cfg.MidTurnAppendNotify))
+	engine.SetMidTurnAppendNotice(resolveMidTurnAppendNotice(proj, cfg.MidTurnAppendNotice))
 	engine.SetDropEmptyMessages(resolveDropEmptyMessages(proj, cfg.DropEmptyMessages))
 	placeholderText, placeholderFile := resolveEmptyMessagePlaceholder(proj, cfg)
 	engine.SetEmptyMessagePlaceholder(placeholderText)

@@ -159,6 +159,9 @@ type Config struct {
 	// MidTurnAppendNotify is the process-wide default for the ack message sent
 	// after a mid-turn append. Default true; false silences it.
 	MidTurnAppendNotify *bool `toml:"midturn_append_notify,omitempty"`
+	// MidTurnAppendNotice overrides the ack text after a mid-turn append. Empty
+	// uses the localized default. A project-level value overrides this.
+	MidTurnAppendNotice string `toml:"midturn_append_notice,omitempty"`
 	// DropEmptyMessages discards messages with no text and no attachments
 	// (e.g. a bare @ mention). Default true. When false, such a message is
 	// replaced with a short placeholder prompt and sent to the agent.
@@ -626,6 +629,9 @@ type ProjectConfig struct {
 	// MidTurnAppendNotify controls the "appended to the running task" ack.
 	// Default true; false silences it for this project.
 	MidTurnAppendNotify *bool `toml:"midturn_append_notify,omitempty"`
+	// MidTurnAppendNotice overrides the ack text after a mid-turn append.
+	// Empty uses the localized default.
+	MidTurnAppendNotice string `toml:"midturn_append_notice,omitempty"`
 	// DropEmptyMessages discards messages with no text and no attachments
 	// (e.g. a bare @ mention). Default true; false keeps them and sends a
 	// placeholder prompt to the agent.
