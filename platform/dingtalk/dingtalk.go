@@ -77,7 +77,7 @@ const (
 )
 
 const (
-	defaultReactionEmoji        = "🤔Thinking"
+	defaultReactionEmoji        = "💭思考中"
 	defaultAppendedEmoji        = "✍️收到补充"
 	customTextEmotionID         = "2659900"
 	customTextEmotionBackground = "im_bg_1"

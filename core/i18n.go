@@ -1169,11 +1169,11 @@ var messages = map[MsgKey]map[Language]string{
 		LangSpanish:            "⏳ La solicitud anterior aún se está procesando. Use `/ps <mensaje>` para enviar un P.S. a la tarea en curso.",
 	},
 	MsgMidTurnAppended: {
-		LangEnglish:            "⏩ Appended to the running task.",
-		LangChinese:            "⏩ 已追加到当前任务。",
-		LangTraditionalChinese: "⏩ 已追加到目前任務。",
-		LangJapanese:           "⏩ 実行中のタスクに追加しました。",
-		LangSpanish:            "⏩ Añadido a la tarea en curso.",
+		LangEnglish:            "✍️ Got your supplement — folded into the task in progress.",
+		LangChinese:            "✍️ 收到补充，已经并进当前任务一起处理啦。",
+		LangTraditionalChinese: "✍️ 收到補充，已經併進目前任務一起處理囉。",
+		LangJapanese:           "✍️ 補足を受け取りました。実行中のタスクに組み込んで続けます。",
+		LangSpanish:            "✍️ Recibido, ya lo sumé a la tarea en curso.",
 	},
 	MsgMessageQueued: {
 		LangEnglish:            "📬 Message received — will process after the current task finishes.",

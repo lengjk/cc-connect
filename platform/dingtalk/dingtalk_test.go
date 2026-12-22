@@ -179,8 +179,8 @@ func TestNewConfiguresReactionEmoji(t *testing.T) {
 		t.Fatalf("New() error = %v", err)
 	}
 	p := plat.(*Platform)
-	if p.reactionEmoji != "🤔Thinking" {
-		t.Fatalf("default reactionEmoji = %q, want %q", p.reactionEmoji, "🤔Thinking")
+	if p.reactionEmoji != "💭思考中" {
+		t.Fatalf("default reactionEmoji = %q, want %q", p.reactionEmoji, "💭思考中")
 	}
 	if p.doneEmoji != "" {
 		t.Fatalf("default doneEmoji = %q, want empty", p.doneEmoji)
