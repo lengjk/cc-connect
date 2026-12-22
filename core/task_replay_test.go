@@ -152,10 +152,10 @@ func TestDuplicateQueuedMessageIsNotEnqueuedTwice(t *testing.T) {
 	e.interactiveStates[key] = state
 	e.interactiveMu.Unlock()
 	msg := &Message{SessionKey: key, Platform: "feishu", MessageID: msgID, Content: "queued", ReplyCtx: "ctx"}
-	if !e.queueMessageForBusySession(p, msg, key, e.sessions) {
+	if !e.queueMessageForBusySession(p, msg, key) {
 		t.Fatal("queue path rejected the first message")
 	}
-	if !e.queueMessageForBusySession(p, msg, key, e.sessions) {
+	if !e.queueMessageForBusySession(p, msg, key) {
 		t.Fatal("queue path rejected a duplicate instead of handling it")
 	}
 	state.mu.Lock()

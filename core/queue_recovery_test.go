@@ -173,7 +173,7 @@ func TestDeadSessionQueuedMessageRestartsOnce(t *testing.T) {
 	e.interactiveStates[key] = state
 	e.interactiveMu.Unlock()
 
-	if !e.queueMessageForBusySession(p, &Message{SessionKey: key, Platform: "test", Content: "second", MessageID: "second", ReplyCtx: "reply"}, key, e.sessions) {
+	if !e.queueMessageForBusySession(p, &Message{SessionKey: key, Platform: "test", Content: "second", MessageID: "second", ReplyCtx: "reply"}, key) {
 		t.Fatal("dead session rejected the queued message")
 	}
 	go func() {
@@ -255,7 +255,7 @@ func TestDeadForegroundDrainsQueuedMessageAfterError(t *testing.T) {
 		}
 	}
 	old.dead.Store(true)
-	if !e.queueMessageForBusySession(p, &Message{SessionKey: key, Platform: "test", Content: "second", MessageID: "second", ReplyCtx: "reply"}, key, e.sessions) {
+	if !e.queueMessageForBusySession(p, &Message{SessionKey: key, Platform: "test", Content: "second", MessageID: "second", ReplyCtx: "reply"}, key) {
 		t.Fatal("dead foreground session rejected queued message")
 	}
 	old.events <- Event{Type: EventError, Error: errors.New("agent exited")}
@@ -338,7 +338,7 @@ func TestQueuedTurnOwnsEventsUntilDrainCompletes(t *testing.T) {
 		}
 	}
 	waitSends(1)
-	if !e.queueMessageForBusySession(p, &Message{SessionKey: key, Platform: "test", Content: "second", MessageID: "second"}, key, e.sessions) {
+	if !e.queueMessageForBusySession(p, &Message{SessionKey: key, Platform: "test", Content: "second", MessageID: "second"}, key) {
 		t.Fatal("second message was not queued")
 	}
 	backend.events <- Event{Type: EventResult, Content: "first answer", Done: true}
@@ -513,7 +513,7 @@ func TestDeadForegroundDrainsQueuedMessageAfterSendError(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("primary Send did not start")
 	}
-	if !e.queueMessageForBusySession(p, &Message{SessionKey: key, Platform: "test", Content: "follow-up", MessageID: "follow-up", ReplyCtx: "reply"}, key, e.sessions) {
+	if !e.queueMessageForBusySession(p, &Message{SessionKey: key, Platform: "test", Content: "follow-up", MessageID: "follow-up", ReplyCtx: "reply"}, key) {
 		t.Fatal("queue rejected")
 	}
 	close(old.fail)
