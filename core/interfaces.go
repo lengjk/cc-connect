@@ -301,6 +301,14 @@ type TypingIndicatorDone interface {
 	AddDoneReaction(replyCtx any)
 }
 
+// AppendedReactionSender is an optional interface for platforms that can mark
+// an inbound message with a persistent emoji reaction after it was appended to
+// a running turn, so the sender can tell the message was folded into the
+// current turn instead of queued for later.
+type AppendedReactionSender interface {
+	AddAppendedReaction(replyCtx any)
+}
+
 // AtMentionSender is an optional interface for platforms that support @mention in
 // reply messages (e.g. DingTalk). Platforms that implement this interface can
 // include @user notifications when replying in group chats.

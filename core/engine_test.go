@@ -19883,6 +19883,43 @@ func TestMidTurnAppend_NotifyDisabledSilencesAck(t *testing.T) {
 	}
 }
 
+type appendedReactionPlatform struct {
+	stubPlatformEngine
+	reactions chan any
+}
+
+func (p *appendedReactionPlatform) AddAppendedReaction(replyCtx any) {
+	p.reactions <- replyCtx
+}
+
+func TestMidTurnAppend_AddsReactionToAppendedMessage(t *testing.T) {
+	sess := newMidTurnTestSession("mt-reaction")
+	e := newMidTurnTestEngine(sess)
+	e.SetMidTurnAppend(true)
+	no := false
+	e.SetMidTurnAppendNotify(&no)
+	p := &appendedReactionPlatform{
+		stubPlatformEngine: stubPlatformEngine{n: "dingtalk"},
+		reactions:          make(chan any, 1),
+	}
+	key := "test:midturn-reaction"
+	sameSenderAppendState(e, key, sess, p, "u1")
+
+	msg := &Message{SessionKey: key, UserID: "u1", Content: "追加的消息", ReplyCtx: "ctx-append"}
+	if ok := e.queueMessageForBusySession(p, msg, key); !ok {
+		t.Fatal("expected the message to be handled")
+	}
+
+	select {
+	case got := <-p.reactions:
+		if got != "ctx-append" {
+			t.Fatalf("reaction replyCtx = %#v, want ctx-append", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("expected an appended reaction on the appended message")
+	}
+}
+
 func TestResolveMessageContent_DropEmptyMessages(t *testing.T) {
 	e := NewEngine("test", &controllableAgent{}, nil, "", LangEnglish)
 

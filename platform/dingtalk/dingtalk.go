@@ -78,6 +78,7 @@ const (
 
 const (
 	defaultReactionEmoji        = "🤔Thinking"
+	defaultAppendedEmoji        = "⏩Appended"
 	customTextEmotionID         = "2659900"
 	customTextEmotionBackground = "im_bg_1"
 	cardTitleMaxRunes           = 20
@@ -105,6 +106,8 @@ type Platform struct {
 	tokenExpiry           time.Time
 	reactionEmoji         string
 	doneEmoji             string
+	// appendedEmoji marks a message appended to a running turn. Empty disables it.
+	appendedEmoji string
 	// AI Card configuration
 	cardTemplateID  string
 	cardTemplateKey string
@@ -158,6 +161,14 @@ func New(opts map[string]any) (core.Platform, error) {
 	if strings.EqualFold(doneEmoji, "none") {
 		doneEmoji = ""
 	}
+	appendedEmoji, _ := opts["appended_emoji"].(string)
+	appendedEmoji = strings.TrimSpace(appendedEmoji)
+	if appendedEmoji == "" {
+		appendedEmoji = defaultAppendedEmoji
+	}
+	if strings.EqualFold(appendedEmoji, "none") {
+		appendedEmoji = ""
+	}
 
 	// agent_id is required for work notifications API (numeric type)
 	// Try to read as int64 first, then float64 (JSON numbers), fallback to 0
@@ -204,6 +215,7 @@ func New(opts map[string]any) (core.Platform, error) {
 		httpClient:              &http.Client{Timeout: 30 * time.Second},
 		reactionEmoji:           reactionEmoji,
 		doneEmoji:               doneEmoji,
+		appendedEmoji:           appendedEmoji,
 		cardTemplateID:          cardTemplateID,
 		cardTemplateKey:         cardTemplateKey,
 		cardThrottleMs:          cardThrottleMs,
@@ -1510,6 +1522,20 @@ func (p *Platform) AddDoneReaction(rctx any) {
 	defer cancel()
 	if err := p.sendEmotion(ctx, rc, p.doneEmoji, false); err != nil {
 		slog.Debug("dingtalk: add done emotion failed", "error", err)
+	}
+}
+
+// AddAppendedReaction marks a message that was appended to a running turn so
+// the sender can see it was folded into the current task.
+func (p *Platform) AddAppendedReaction(rctx any) {
+	rc, ok := rctx.(replyContext)
+	if !ok || p.appendedEmoji == "" || rc.messageID == "" || rc.conversationId == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := p.sendEmotion(ctx, rc, p.appendedEmoji, false); err != nil {
+		slog.Debug("dingtalk: add appended emotion failed", "error", err)
 	}
 }
 
