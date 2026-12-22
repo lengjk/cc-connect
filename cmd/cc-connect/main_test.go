@@ -709,3 +709,123 @@ func TestRunTopLevelCommandUnknown(t *testing.T) {
 		t.Fatal("runTopLevelCommand() handled unknown command")
 	}
 }
+func TestResolveMidTurnAppend(t *testing.T) {
+	tr, fa := true, false
+	cases := []struct {
+		name   string
+		proj   *bool
+		global *bool
+		want   bool
+	}{
+		{"nothing set", nil, nil, false},
+		{"global on", nil, &tr, true},
+		{"global off", nil, &fa, false},
+		{"project on overrides global off", &tr, &fa, true},
+		{"project off overrides global on", &fa, &tr, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			proj := &config.ProjectConfig{MidTurnAppend: tc.proj}
+			if got := resolveMidTurnAppend(proj, tc.global); got != tc.want {
+				t.Errorf("resolveMidTurnAppend() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestResolveMidTurnAppendNotify(t *testing.T) {
+	tr, fa := true, false
+	cases := []struct {
+		name   string
+		proj   *bool
+		global *bool
+		want   *bool
+	}{
+		{"nothing set means notify", nil, nil, nil},
+		{"global off", nil, &fa, &fa},
+		{"global on", nil, &tr, &tr},
+		{"project off overrides global on", &fa, &tr, &fa},
+		{"project on overrides global off", &tr, &fa, &tr},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			proj := &config.ProjectConfig{MidTurnAppendNotify: tc.proj}
+			got := resolveMidTurnAppendNotify(proj, tc.global)
+			if (got == nil) != (tc.want == nil) {
+				t.Fatalf("resolveMidTurnAppendNotify() = %v, want %v", got, tc.want)
+			}
+			if got != nil && *got != *tc.want {
+				t.Errorf("resolveMidTurnAppendNotify() = %v, want %v", *got, *tc.want)
+			}
+		})
+	}
+}
+
+func TestResolveDropEmptyMessages(t *testing.T) {
+	tr, fa := true, false
+	cases := []struct {
+		name   string
+		proj   *bool
+		global *bool
+		want   *bool
+	}{
+		{"nothing set means drop", nil, nil, nil},
+		{"global false keeps", nil, &fa, &fa},
+		{"global true drops", nil, &tr, &tr},
+		{"project false overrides global true", &fa, &tr, &fa},
+		{"project true overrides global false", &tr, &fa, &tr},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			proj := &config.ProjectConfig{DropEmptyMessages: tc.proj}
+			got := resolveDropEmptyMessages(proj, tc.global)
+			if (got == nil) != (tc.want == nil) {
+				t.Fatalf("resolveDropEmptyMessages() = %v, want %v", got, tc.want)
+			}
+			if got != nil && *got != *tc.want {
+				t.Errorf("resolveDropEmptyMessages() = %v, want %v", *got, *tc.want)
+			}
+		})
+	}
+}
+
+func TestResolveEmptyMessagePlaceholder(t *testing.T) {
+	cfg := &config.Config{
+		EmptyMessagePlaceholder:     "全局内联",
+		EmptyMessagePlaceholderFile: "global.txt",
+	}
+
+	// No project override: the global pair is returned (file wins in engine).
+	text, file := resolveEmptyMessagePlaceholder(&config.ProjectConfig{}, cfg)
+	if text != "全局内联" || file != "global.txt" {
+		t.Errorf("global pair = (%q, %q), want (全局内联, global.txt)", text, file)
+	}
+
+	// Project inline text overrides the global pair entirely.
+	text, file = resolveEmptyMessagePlaceholder(&config.ProjectConfig{EmptyMessagePlaceholder: "项目内联"}, cfg)
+	if text != "项目内联" || file != "" {
+		t.Errorf("project inline = (%q, %q), want (项目内联, \"\")", text, file)
+	}
+
+	// Project file overrides project inline.
+	text, file = resolveEmptyMessagePlaceholder(&config.ProjectConfig{
+		EmptyMessagePlaceholder:     "项目内联",
+		EmptyMessagePlaceholderFile: "project.txt",
+	}, cfg)
+	if text != "" || file != "project.txt" {
+		t.Errorf("project file = (%q, %q), want (\"\", project.txt)", text, file)
+	}
+
+	// Whitespace-only project values fall through to the global pair.
+	text, file = resolveEmptyMessagePlaceholder(&config.ProjectConfig{
+		EmptyMessagePlaceholder:     "  ",
+		EmptyMessagePlaceholderFile: "  ",
+	}, cfg)
+	if text != "全局内联" || file != "global.txt" {
+		t.Errorf("blank project values = (%q, %q), want the global pair", text, file)
+	}
+
+	if text, file := resolveEmptyMessagePlaceholder(&config.ProjectConfig{}, nil); text != "" || file != "" {
+		t.Errorf("nil cfg = (%q, %q), want empty", text, file)
+	}
+}

@@ -151,6 +151,27 @@ type Config struct {
 	//
 	// Empty means the default.
 	StopHookEvent string `toml:"stop_hook_event,omitempty"`
+	// MidTurnAppend is the process-wide default for the per-project setting of
+	// the same name: append a same-sender message to the running turn instead
+	// of queueing it until the turn ends. A project-level value overrides this.
+	// Default false.
+	MidTurnAppend *bool `toml:"midturn_append,omitempty"`
+	// MidTurnAppendNotify is the process-wide default for the ack message sent
+	// after a mid-turn append. Default true; false silences it.
+	MidTurnAppendNotify *bool `toml:"midturn_append_notify,omitempty"`
+	// DropEmptyMessages discards messages with no text and no attachments
+	// (e.g. a bare @ mention). Default true. When false, such a message is
+	// replaced with a short placeholder prompt and sent to the agent.
+	// A project-level value overrides this.
+	DropEmptyMessages *bool `toml:"drop_empty_messages,omitempty"`
+	// EmptyMessagePlaceholder is the prompt substituted for an empty message
+	// when DropEmptyMessages is false. Empty means no text is added.
+	// A project-level value overrides this.
+	EmptyMessagePlaceholder string `toml:"empty_message_placeholder,omitempty"`
+	// EmptyMessagePlaceholderFile reads the placeholder prompt from a file.
+	// The file is read on every empty message, so edits apply without a
+	// restart. Takes precedence over EmptyMessagePlaceholder.
+	EmptyMessagePlaceholderFile string `toml:"empty_message_placeholder_file,omitempty"`
 	// WorkspaceIdleTimeoutMins controls the workspace idle reaper timeout
 	// (multi-workspace mode) for every engine in the process. 0 disables
 	// reaping. Default: 15 minutes. Defined as a top-level (process-global)
@@ -594,6 +615,27 @@ type ProjectConfig struct {
 	// the current session has been inactive for the specified number of minutes.
 	// 0 or nil disables the behavior.
 	ResetOnIdleMins *int `toml:"reset_on_idle_mins,omitempty"`
+	// ResetOnIdleNotify controls whether the "auto-reset after idle" notice is
+	// sent to the chat. Defaults to true (notify). Set to false to reset the
+	// session silently.
+	ResetOnIdleNotify *bool `toml:"reset_on_idle_notify,omitempty"`
+	// MidTurnAppend lets a message from the same sender be appended to the
+	// running turn instead of waiting for it to finish. Requires an agent that
+	// supports mid-turn sends (Claude Code does). Default false.
+	MidTurnAppend *bool `toml:"midturn_append,omitempty"`
+	// MidTurnAppendNotify controls the "appended to the running task" ack.
+	// Default true; false silences it for this project.
+	MidTurnAppendNotify *bool `toml:"midturn_append_notify,omitempty"`
+	// DropEmptyMessages discards messages with no text and no attachments
+	// (e.g. a bare @ mention). Default true; false keeps them and sends a
+	// placeholder prompt to the agent.
+	DropEmptyMessages *bool `toml:"drop_empty_messages,omitempty"`
+	// EmptyMessagePlaceholder overrides the built-in placeholder prompt used
+	// for empty messages when DropEmptyMessages is false.
+	EmptyMessagePlaceholder string `toml:"empty_message_placeholder,omitempty"`
+	// EmptyMessagePlaceholderFile reads the placeholder prompt from a file and
+	// takes precedence over EmptyMessagePlaceholder.
+	EmptyMessagePlaceholderFile string `toml:"empty_message_placeholder_file,omitempty"`
 	// ModelScope controls what `/model switch` changes. "global" (default,
 	// also used when empty) switches the agent's model for the current and
 	// all future sessions. "session" pins the model to the current session

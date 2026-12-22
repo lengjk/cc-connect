@@ -68,6 +68,10 @@ func (e *Engine) enqueueBusyInput(p Platform, msg *Message, key string, preferSt
 		state.mu.Unlock()
 		return false
 	}
+	if e.appendToRunningTurnLocked(state, p, msg, sessions) {
+		state.mu.Unlock()
+		return true
+	}
 	// A committed delivery has already been ordered by its strict admission
 	// claim; only legacy messages are subject to the local watermark.
 	if msg.committedVoiceReceipt == nil && msg.committedInboundReceipt == nil && e.isStaleUserMessageLocked(state, msg.UserMessageTimeMs) {

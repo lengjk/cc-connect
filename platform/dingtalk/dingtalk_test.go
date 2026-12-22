@@ -145,6 +145,31 @@ func TestPlatform_AccessTokenFieldsExist(t *testing.T) {
 	t.Log("Platform token caching fields exist and are accessible")
 }
 
+func TestNew_RawCallbackLogOption(t *testing.T) {
+	plat, err := New(map[string]any{
+		"client_id":     "cid",
+		"client_secret": "secret",
+	})
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	if p := plat.(*Platform); p.rawCallbackLog {
+		t.Fatal("rawCallbackLog should default to false")
+	}
+
+	plat, err = New(map[string]any{
+		"client_id":        "cid",
+		"client_secret":    "secret",
+		"raw_callback_log": true,
+	})
+	if err != nil {
+		t.Fatalf("New() with raw_callback_log error = %v", err)
+	}
+	if p := plat.(*Platform); !p.rawCallbackLog {
+		t.Fatal("rawCallbackLog should be true when raw_callback_log = true")
+	}
+}
+
 func TestNewConfiguresReactionEmoji(t *testing.T) {
 	plat, err := New(map[string]any{
 		"client_id":     "cid",
@@ -305,7 +330,7 @@ func TestFormatReplyContent_WithQuotedText(t *testing.T) {
 		},
 	}
 	result := p.formatReplyContent(richText, "fallback")
-	expected := "引用: \"original message\"\n\nuser reply"
+	expected := "引用 (type=text): \"original message\"\n\nuser reply"
 	if result != expected {
 		t.Errorf("formatReplyContent() = %q, want %q", result, expected)
 	}
@@ -323,7 +348,7 @@ func TestFormatReplyContent_EmptyContent_UsesFallback(t *testing.T) {
 		},
 	}
 	result := p.formatReplyContent(richText, "fallback text")
-	expected := "引用: \"quoted\"\n\nfallback text"
+	expected := "引用 (type=text): \"quoted\"\n\nfallback text"
 	if result != expected {
 		t.Errorf("formatReplyContent() = %q, want %q", result, expected)
 	}
@@ -341,7 +366,7 @@ func TestFormatReplyContent_TextQuotePreservesWhitespace(t *testing.T) {
 		},
 	}
 	result := p.formatReplyContent(richText, "fallback")
-	expected := "引用: \"  original message  \"\n\nuser reply"
+	expected := "引用 (type=text): \"  original message  \"\n\nuser reply"
 	if result != expected {
 		t.Errorf("formatReplyContent() = %q, want %q", result, expected)
 	}
@@ -371,8 +396,9 @@ func TestFormatReplyContent_NonTextMsgType(t *testing.T) {
 		},
 	}
 	result := p.formatReplyContent(richText, "fallback")
-	if result != "user reply" {
-		t.Errorf("formatReplyContent() = %q, want %q", result, "user reply")
+	expected := "引用 (type=image): [图]\n\nuser reply"
+	if result != expected {
+		t.Errorf("formatReplyContent() = %q, want %q", result, expected)
 	}
 }
 
@@ -395,7 +421,7 @@ func TestFormatReplyContent_WithQuotedInteractiveCardContent(t *testing.T) {
 	}
 
 	result := p.formatReplyContent(richText, "fallback")
-	expected := "引用: \"bot card answer\"\n\nuser reply"
+	expected := "引用 (type=interactiveCard): \"bot card answer\"\n\nuser reply"
 	if result != expected {
 		t.Errorf("formatReplyContent() = %q, want %q", result, expected)
 	}
@@ -420,7 +446,7 @@ func TestFormatReplyContent_WithQuotedInteractiveCardCustomTemplateKey(t *testin
 	}
 
 	result := p.formatReplyContent(richText, "fallback")
-	expected := "引用: \"custom body content\"\n\nnext question"
+	expected := "引用 (type=interactiveCard): \"custom body content\"\n\nnext question"
 	if result != expected {
 		t.Errorf("formatReplyContent() = %q, want %q", result, expected)
 	}
@@ -440,7 +466,7 @@ func TestFormatReplyContent_WithQuotedInteractiveCardNestedJSONEnvelope(t *testi
 	}
 
 	result := p.formatReplyContent(richText, "fallback")
-	expected := "引用: \"nested card answer\"\n\ncontinue"
+	expected := "引用 (type=interactiveCard): \"nested card answer\"\n\ncontinue"
 	if result != expected {
 		t.Errorf("formatReplyContent() = %q, want %q", result, expected)
 	}
@@ -461,7 +487,7 @@ func TestFormatReplyContent_WithQuotedInteractiveCardTopLevelFallback(t *testing
 	}
 
 	result := p.formatReplyContent(richText, "fallback")
-	expected := "引用: \"all checks passed\"\n\nwhat next?"
+	expected := "引用 (type=interactiveCard): \"all checks passed\"\n\nwhat next?"
 	if result != expected {
 		t.Errorf("formatReplyContent() = %q, want %q", result, expected)
 	}
@@ -486,7 +512,7 @@ func TestFormatReplyContent_InteractiveCardPreservesVisibleJSONContent(t *testin
 	}
 
 	result := p.formatReplyContent(richText, "fallback")
-	expected := "引用: \"{\"status\":\"ok\"}\"\n\nfollow up"
+	expected := "引用 (type=interactiveCard): \"{\"status\":\"ok\"}\"\n\nfollow up"
 	if result != expected {
 		t.Errorf("formatReplyContent() = %q, want %q", result, expected)
 	}
@@ -507,7 +533,7 @@ func TestFormatReplyContent_InteractiveCardTopLevelFallbackIgnoresCustomKey(t *t
 	}
 
 	result := p.formatReplyContent(richText, "fallback")
-	expected := "引用: \"top-level content\"\n\nfollow up"
+	expected := "引用 (type=interactiveCard): \"top-level content\"\n\nfollow up"
 	if result != expected {
 		t.Errorf("formatReplyContent() = %q, want %q", result, expected)
 	}
@@ -536,7 +562,7 @@ func TestFormatReplyContent_TruncatesLongQuotedInteractiveCardContent(t *testing
 	}
 
 	result := p.formatReplyContent(richText, "fallback")
-	expectedPrefix := "引用: \"" + strings.Repeat("x", maxQuotedMessageRunes) + "...\"\n\nshort reply"
+	expectedPrefix := "引用 (type=interactiveCard): \"" + strings.Repeat("x", maxQuotedMessageRunes) + "...\"\n\nshort reply"
 	if result != expectedPrefix {
 		t.Errorf("formatReplyContent() length = %d, want truncated output length %d", len([]rune(result)), len([]rune(expectedPrefix)))
 	}
@@ -579,9 +605,45 @@ func TestOnRawMessage_QuotedInteractiveCardEnrichesMessageContent(t *testing.T) 
 	if got == nil {
 		t.Fatal("handler was not called")
 	}
-	expected := "引用: \"previous card answer\"\n\nplease continue"
+	expected := "[cc-quote type=interactiveCard chars=20 shown=20 truncated=0]\n" +
+		"[cc-quote-content]\nprevious card answer\n[/cc-quote-content]\n\nplease continue"
 	if got.Content != expected {
 		t.Errorf("message content = %q, want %q", got.Content, expected)
+	}
+}
+
+func TestOnRawMessage_OriginalMsgIDWithoutRepliedMsgDoesNotPanic(t *testing.T) {
+	var got *core.Message
+	p := &Platform{
+		handler: func(_ core.Platform, msg *core.Message) {
+			got = msg
+		},
+	}
+
+	// Video quotes carry originalMsgId but no repliedMsg. Dereferencing
+	// RepliedMsg in the reply-detected log line used to panic here, which
+	// dropped the message before it ever reached the engine.
+	p.onRawMessage(`{
+		"msgtype": "text",
+		"msgId": "msg-1",
+		"conversationType": "2",
+		"conversationId": "conv-1",
+		"conversationTitle": "team chat",
+		"senderStaffId": "user-1",
+		"senderNick": "Alice",
+		"sessionWebhook": "https://example.invalid/webhook",
+		"originalMsgId": "q-1",
+		"text": { "content": " " }
+	}`)
+
+	if got == nil {
+		t.Fatal("handler was not called")
+	}
+	if !strings.Contains(got.Content, "original_msg_id=q-1") {
+		t.Errorf("message content = %q, want it to name original_msg_id=q-1", got.Content)
+	}
+	if !strings.Contains(got.Content, "type=unknown") {
+		t.Errorf("message content = %q, want type=unknown", got.Content)
 	}
 }
 
@@ -643,8 +705,657 @@ func TestFormatReplyContent_EmptyQuotedText(t *testing.T) {
 		},
 	}
 	result := p.formatReplyContent(richText, "fallback")
-	if result != "user reply" {
-		t.Errorf("formatReplyContent() = %q, want %q", result, "user reply")
+	expected := "引用 (type=text): [text]\n\nuser reply"
+	if result != expected {
+		t.Errorf("formatReplyContent() = %q, want %q", result, expected)
+	}
+}
+
+func TestFormatQuotedLine_PlaceholderNotQuoted(t *testing.T) {
+	p := &Platform{}
+	got := p.formatQuotedLine(&repliedMessage{MsgType: "picture"}, "[图]")
+	want := "引用 (type=picture): [图]"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestFormatQuotedLine_AudioTranscriptQuoted(t *testing.T) {
+	p := &Platform{}
+	got := p.formatQuotedLine(&repliedMessage{MsgType: "audio"}, "帮我查下这个病人")
+	want := `引用 (type=audio): "帮我查下这个病人"`
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestFormatQuotedLine_AudioPlaceholderNotQuoted(t *testing.T) {
+	p := &Platform{}
+	got := p.formatQuotedLine(&repliedMessage{MsgType: "audio"}, "[语音]")
+	want := "引用 (type=audio): [语音]"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestBuildQuotedReply_EmptyTextQuoteStillEmitsLine(t *testing.T) {
+	p := &Platform{}
+	repliedContent, _ := json.Marshal(repliedTextContent{Text: ""})
+	got := p.buildQuotedReply(&richTextContent{
+		IsReplyMsg: true,
+		RepliedMsg: &repliedMessage{MsgType: "text", Content: repliedContent},
+	}, "", "", "", nil)
+	want := "[cc-quote type=text chars=6 shown=6 truncated=0]\n" +
+		"[cc-quote-content]\n[text]\n[/cc-quote-content]\n\n"
+	if got.Text != want {
+		t.Errorf("Text = %q, want %q", got.Text, want)
+	}
+}
+
+func TestIsQuotedReply_OriginalMsgIDOnly(t *testing.T) {
+	// Video quotes carry originalMsgId but no repliedMsg at all.
+	if !isQuotedReply(&richTextContent{OriginalMsgID: "m1"}) {
+		t.Fatal("expected quote when originalMsgId is present")
+	}
+	if !isQuotedReply(&richTextContent{IsReplyMsg: true, RepliedMsg: &repliedMessage{MsgType: "text"}}) {
+		t.Fatal("expected quote when repliedMsg is present")
+	}
+	if isQuotedReply(&richTextContent{}) {
+		t.Fatal("expected no quote for a plain message")
+	}
+	if isQuotedReply(nil) {
+		t.Fatal("expected no quote for nil rich text")
+	}
+}
+
+func TestBuildQuotedReply_OriginalMsgIDWithoutRepliedMsg(t *testing.T) {
+	p := &Platform{}
+	got := p.buildQuotedReply(&richTextContent{
+		Content:       " 再看一下",
+		OriginalMsgID: "msg4oowjZ63==",
+	}, " 再看一下", "", "", nil)
+	want := "[cc-quote original_msg_id=msg4oowjZ63== type=unknown]\n" +
+		"[cc-quote-content]\n[内容未下发，可按 original_msg_id 反查]\n[/cc-quote-content]\n\n再看一下"
+	if got.Text != want {
+		t.Errorf("Text = %q, want %q", got.Text, want)
+	}
+}
+
+func TestBuildQuotedReply_OriginalMsgIDWithoutBody(t *testing.T) {
+	p := &Platform{}
+	got := p.buildQuotedReply(&richTextContent{OriginalMsgID: "m1"}, "", "", "", nil)
+	want := "[cc-quote original_msg_id=m1 type=unknown]\n" +
+		"[cc-quote-content]\n[内容未下发，可按 original_msg_id 反查]\n[/cc-quote-content]\n\n"
+	if got.Text != want {
+		t.Errorf("Text = %q, want %q", got.Text, want)
+	}
+}
+
+func TestFormatQuotedLine_IncludesCreatedAt(t *testing.T) {
+	p := &Platform{}
+	const createdMs = 1793856804777
+	ts := time.Unix(0, createdMs*int64(time.Millisecond)).Format("2006-01-02 15:04:05")
+	got := p.formatQuotedLine(&repliedMessage{MsgID: "m1", MsgType: "text", CreatedAt: createdMs}, `原文`)
+	want := fmt.Sprintf(`引用 (originalMsgId=m1, type=text, time=%s): "原文"`, ts)
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestExtractInteractiveCardQuotedText_CardContentChildren(t *testing.T) {
+	p := &Platform{}
+	raw := json.RawMessage(`{"cardContent":[{"children":[{"elementType":"TEXT","value":"第一段"},{"elementType":"TEXT","value":"第二段"}]}]}`)
+	got := p.extractInteractiveCardQuotedText(raw)
+	want := "第一段\n第二段"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestExtractInteractiveCardQuotedText_UNKNOWNChildExtractsText(t *testing.T) {
+	p := &Platform{}
+	raw := json.RawMessage(`{"cardContent":[{"children":[
+		{"elementType":"TEXT","value":"标题"},
+		{"elementType":"UNKNOWN","value":"{\"content\":[{\"data\":{\"text\":\"内嵌文字\"},\"type\":\"text\"}]}"},
+		{"elementType":"UNKNOWN","value":"{}"}
+	]}]}`)
+	got := p.extractInteractiveCardQuotedText(raw)
+	want := "标题\n内嵌文字"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestExtractInteractiveCardQuotedText_FallsBackToTemplateKeys(t *testing.T) {
+	p := &Platform{}
+	raw := json.RawMessage(`{"content":"模板正文"}`)
+	got := p.extractInteractiveCardQuotedText(raw)
+	want := "模板正文"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestFormatQuotedLine_WithMetadata(t *testing.T) {
+	p := &Platform{}
+	got := p.formatQuotedLine(&repliedMessage{MsgID: "m1", SenderID: "u1", MsgType: "text"}, `原文`)
+	want := `引用 (originalMsgId=m1, senderId=u1, type=text): "原文"`
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestFormatQuotedLine_OmitsMissingFields(t *testing.T) {
+	p := &Platform{}
+	got := p.formatQuotedLine(&repliedMessage{MsgType: "text"}, `原文`)
+	want := `引用 (type=text): "原文"`
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestFormatQuotedLine_EmptyTextKeepsLine(t *testing.T) {
+	p := &Platform{}
+	got := p.formatQuotedLine(&repliedMessage{MsgID: "m2", MsgType: "picture"}, "[图]")
+	if got == "" {
+		t.Fatal("empty quoted text must still produce a quote line")
+	}
+	if !strings.Contains(got, "type=picture") {
+		t.Errorf("missing type in %q", got)
+	}
+}
+
+func TestQuotedPlaceholder_Types(t *testing.T) {
+	p := &Platform{}
+	cases := map[string]string{
+		"picture": "[图]",
+		"image":   "[图]",
+		"file":    "[文件]",
+		"audio":   "[语音]",
+		"video":   "[视频]",
+		"weird":   "[weird]",
+	}
+	for msgType, want := range cases {
+		got := p.quotedPlaceholder(&repliedMessage{MsgType: msgType})
+		if got != want {
+			t.Errorf("%s: got %q, want %q", msgType, got, want)
+		}
+	}
+}
+
+func TestNumberPlaceholders(t *testing.T) {
+	in := "[图]\n文字\n[图]\n[文件]"
+	got := numberPlaceholders(in)
+	want := "[图1]\n文字\n[图2]\n[文件1]"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestNumberPlaceholders_EachTypeIndependent(t *testing.T) {
+	in := "[语音][视频][语音][文件][视频]"
+	got := numberPlaceholders(in)
+	want := "[语音1][视频1][语音2][文件1][视频2]"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestTruncateQuotedText(t *testing.T) {
+	t.Run("long text is capped at max runes", func(t *testing.T) {
+		in := strings.Repeat("长", maxQuotedMessageRunes+500)
+		got := truncateQuotedText(in, maxQuotedMessageRunes)
+		if n := len([]rune(got)); n > maxQuotedMessageRunes {
+			t.Errorf("rune count = %d, want <= %d", n, maxQuotedMessageRunes)
+		}
+	})
+
+	t.Run("cut inside placeholder backs off to its start", func(t *testing.T) {
+		in := strings.Repeat("a", maxQuotedMessageRunes-1) + "[图]" + strings.Repeat("b", 10)
+		got := truncateQuotedText(in, maxQuotedMessageRunes)
+		want := strings.Repeat("a", maxQuotedMessageRunes-1)
+		if got != want {
+			t.Errorf("got %q, want text cut before the placeholder", got)
+		}
+		if strings.Contains(got, "[") {
+			t.Errorf("got %q, want no partial placeholder", got)
+		}
+	})
+
+	t.Run("cut at placeholder end keeps it intact", func(t *testing.T) {
+		in := strings.Repeat("a", maxQuotedMessageRunes-3) + "[图]" + strings.Repeat("b", 10)
+		got := truncateQuotedText(in, maxQuotedMessageRunes)
+		want := strings.Repeat("a", maxQuotedMessageRunes-3) + "[图]"
+		if got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	})
+
+	t.Run("short text is unchanged", func(t *testing.T) {
+		in := "短文 [图]"
+		if got := truncateQuotedText(in, maxQuotedMessageRunes); got != in {
+			t.Errorf("got %q, want %q", got, in)
+		}
+	})
+}
+
+func TestCollectQuotedContent_TruncatesTextAndRichText(t *testing.T) {
+	const overLimit = maxQuotedMessageRunes + 100
+	longText := strings.Repeat("字", overLimit)
+	p := &Platform{}
+
+	t.Run("text", func(t *testing.T) {
+		content, err := json.Marshal(repliedTextContent{Text: longText})
+		if err != nil {
+			t.Fatalf("marshal content: %v", err)
+		}
+		got := p.collectQuotedContent(&repliedMessage{MsgType: "text", Content: content}, "")
+		if n := len([]rune(got.Text)); n > maxQuotedMessageRunes {
+			t.Errorf("rune count = %d, want <= %d", n, maxQuotedMessageRunes)
+		}
+	})
+
+	t.Run("richText", func(t *testing.T) {
+		content := json.RawMessage(`{"richText":[{"text":` + mustMarshalString(t, longText) + `}]}`)
+		got := p.collectQuotedContent(&repliedMessage{MsgType: "richText", Content: content}, "")
+		if n := len([]rune(got.Text)); n > maxQuotedMessageRunes {
+			t.Errorf("rune count = %d, want <= %d", n, maxQuotedMessageRunes)
+		}
+	})
+}
+
+func mustMarshalString(t *testing.T, s string) string {
+	t.Helper()
+	encoded, err := json.Marshal(s)
+	if err != nil {
+		t.Fatalf("marshal string: %v", err)
+	}
+	return string(encoded)
+}
+
+func TestBuildAttachmentNote(t *testing.T) {
+	got := buildAttachmentNote(map[string]int{"图": 1}, map[string]int{"图": 1, "文件": 1})
+	want := "（含 2 张图片、1 个文件：[图1] 来自引用；[图2][文件1] 来自本条）"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestBuildAttachmentNote_Empty(t *testing.T) {
+	if got := buildAttachmentNote(nil, nil); got != "" {
+		t.Errorf("got %q, want empty", got)
+	}
+	if got := buildAttachmentNote(map[string]int{}, map[string]int{}); got != "" {
+		t.Errorf("got %q, want empty", got)
+	}
+}
+
+func TestBuildAttachmentNote_QuoteOnly(t *testing.T) {
+	got := buildAttachmentNote(map[string]int{"文件": 1}, nil)
+	want := "（含 1 个文件：[文件1] 来自引用）"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestBuildAttachmentNote_BodyOnly(t *testing.T) {
+	got := buildAttachmentNote(nil, map[string]int{"图": 2})
+	want := "（含 2 张图片：[图1][图2] 来自本条）"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestBuildAttachmentNoteOccurrences_FailedQuoteStillOccupiesNumber(t *testing.T) {
+	got := buildAttachmentNoteOccurrences(
+		attachmentOccurrences{"图": []bool{false}},
+		attachmentOccurrences{"图": []bool{true}},
+	)
+	want := "（含 1 张图片：[图2] 来自本条）"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestBuildAttachmentNoteOccurrences_FailedBodyNotListed(t *testing.T) {
+	got := buildAttachmentNoteOccurrences(
+		nil,
+		attachmentOccurrences{"图": []bool{true, false, true}},
+	)
+	want := "（含 2 张图片：[图1][图3] 来自本条）"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// ──────────────────────────────────────────────────────────────
+// Quoted message integration (Task 7)
+// ──────────────────────────────────────────────────────────────
+
+func newQuotedImageTestPlatform(t *testing.T, imageBody string, handler func(*core.Message)) *Platform {
+	t.Helper()
+	imageSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write([]byte(imageBody))
+	}))
+	t.Cleanup(imageSrv.Close)
+
+	rt := &dingtalkDownloadRT{
+		accessToken: "tok-quoted-integration",
+		downloadURL: imageSrv.URL,
+	}
+	return &Platform{
+		clientID:     "cid",
+		clientSecret: "csec",
+		robotCode:    "robot-1",
+		httpClient:   &http.Client{Transport: rt},
+		handler: func(_ core.Platform, msg *core.Message) {
+			handler(msg)
+		},
+	}
+}
+
+func TestOnRawMessage_QuotedPictureWithEmptyBodyKeepsMessage(t *testing.T) {
+	var got *core.Message
+	p := newQuotedImageTestPlatform(t, "quoted-image-bytes", func(msg *core.Message) {
+		got = msg
+	})
+
+	p.onRawMessage(`{
+		"msgtype": "text",
+		"msgId": "msg-quoted-pic-1",
+		"conversationType": "1",
+		"conversationId": "conv-1",
+		"senderStaffId": "user-1",
+		"senderNick": "Alice",
+		"sessionWebhook": "https://example.invalid/webhook",
+		"robotCode": "robot-from-callback",
+		"text": {
+			"content": "",
+			"isReplyMsg": true,
+			"repliedMsg": {
+				"msgId": "q1",
+				"senderId": "u1",
+				"msgType": "picture",
+				"content": {"downloadCode": "dc-quoted-picture"}
+			}
+		}
+	}`)
+
+	if got == nil {
+		t.Fatal("handler was not called; quoted picture with empty body was dropped")
+	}
+	want := "[cc-quote original_msg_id=q1 original_sender_id=u1 type=picture chars=3 shown=3 truncated=0]\n" +
+		"[cc-quote-content]\n[图1]\n[/cc-quote-content]\n" +
+		"[cc-attachments]\n（含 1 张图片：[图1] 来自引用）\n[/cc-attachments]\n\n"
+	if got.Content != want {
+		t.Errorf("Content = %q, want %q", got.Content, want)
+	}
+	if len(got.Images) != 1 {
+		t.Fatalf("Images len = %d, want 1", len(got.Images))
+	}
+	if string(got.Images[0].Data) != "quoted-image-bytes" {
+		t.Errorf("image data = %q, want quoted-image-bytes", got.Images[0].Data)
+	}
+}
+
+func TestOnRawMessage_QuotedTextIncludesMetadata(t *testing.T) {
+	var got *core.Message
+	p := &Platform{
+		handler: func(_ core.Platform, msg *core.Message) {
+			got = msg
+		},
+	}
+
+	p.onRawMessage(`{
+		"msgtype": "text",
+		"msgId": "msg-quoted-text-1",
+		"conversationType": "1",
+		"conversationId": "conv-1",
+		"senderStaffId": "user-1",
+		"senderNick": "Alice",
+		"sessionWebhook": "https://example.invalid/webhook",
+		"text": {
+			"content": "正文",
+			"isReplyMsg": true,
+			"repliedMsg": {
+				"msgId": "q-text",
+				"senderId": "u-text",
+				"msgType": "text",
+				"content": {"text": "原文"}
+			}
+		}
+	}`)
+
+	if got == nil {
+		t.Fatal("handler was not called")
+	}
+	want := "[cc-quote original_msg_id=q-text original_sender_id=u-text type=text chars=2 shown=2 truncated=0]\n" +
+		"[cc-quote-content]\n原文\n[/cc-quote-content]\n\n正文"
+	if got.Content != want {
+		t.Errorf("Content = %q, want %q", got.Content, want)
+	}
+}
+
+func TestOnRawMessage_QuotedTextOmitsMissingMetadata(t *testing.T) {
+	var got *core.Message
+	p := &Platform{
+		handler: func(_ core.Platform, msg *core.Message) {
+			got = msg
+		},
+	}
+
+	p.onRawMessage(`{
+		"msgtype": "text",
+		"msgId": "msg-quoted-text-2",
+		"conversationType": "1",
+		"conversationId": "conv-1",
+		"senderStaffId": "user-1",
+		"senderNick": "Alice",
+		"sessionWebhook": "https://example.invalid/webhook",
+		"text": {
+			"content": "正文",
+			"isReplyMsg": true,
+			"repliedMsg": {
+				"msgType": "text",
+				"content": {"text": "原文"}
+			}
+		}
+	}`)
+
+	if got == nil {
+		t.Fatal("handler was not called")
+	}
+	want := "[cc-quote type=text chars=2 shown=2 truncated=0]\n" +
+		"[cc-quote-content]\n原文\n[/cc-quote-content]\n\n正文"
+	if got.Content != want {
+		t.Errorf("Content = %q, want %q", got.Content, want)
+	}
+}
+
+func TestOnRawMessage_QuotedRichTextDownloadsImages(t *testing.T) {
+	var got *core.Message
+	p := newQuotedImageTestPlatform(t, "quoted-richtext-image", func(msg *core.Message) {
+		got = msg
+	})
+
+	p.onRawMessage(`{
+		"msgtype": "text",
+		"msgId": "msg-quoted-richtext-1",
+		"conversationType": "1",
+		"conversationId": "conv-1",
+		"senderStaffId": "user-1",
+		"senderNick": "Alice",
+		"sessionWebhook": "https://example.invalid/webhook",
+		"robotCode": "robot-from-callback",
+		"text": {
+			"content": "继续",
+			"isReplyMsg": true,
+			"repliedMsg": {
+				"msgType": "richText",
+				"content": {
+					"richText": [
+						{"text": "看图 "},
+						{"downloadCode": "dc-quoted-richtext"},
+						{"text": " 完毕"}
+					]
+				}
+			}
+		}
+	}`)
+
+	if got == nil {
+		t.Fatal("handler was not called")
+	}
+	want := "[cc-quote type=richText chars=9 shown=9 truncated=0]\n" +
+		"[cc-quote-content]\n看图 [图1] 完毕\n[/cc-quote-content]\n" +
+		"[cc-attachments]\n（含 1 张图片：[图1] 来自引用）\n[/cc-attachments]\n\n继续"
+	if got.Content != want {
+		t.Errorf("Content = %q, want %q", got.Content, want)
+	}
+	if len(got.Images) != 1 {
+		t.Fatalf("Images len = %d, want 1", len(got.Images))
+	}
+	if string(got.Images[0].Data) != "quoted-richtext-image" {
+		t.Errorf("image data = %q, want quoted-richtext-image", got.Images[0].Data)
+	}
+}
+
+func TestOnRawMessage_QuotedAttachmentsPrecedeBodyAttachments(t *testing.T) {
+	var bodies []string
+	imageSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		body := "body-image"
+		if len(bodies) == 0 {
+			body = "body-image"
+		} else {
+			body = "quote-image"
+		}
+		bodies = append(bodies, body)
+		_, _ = w.Write([]byte(body))
+	}))
+	defer imageSrv.Close()
+
+	var got *core.Message
+	p := &Platform{
+		robotCode: "robot-1",
+		httpClient: &http.Client{Transport: &dingtalkDownloadRT{
+			accessToken: "tok-ordering",
+			downloadURL: imageSrv.URL,
+		}},
+		handler: func(_ core.Platform, msg *core.Message) {
+			got = msg
+		},
+	}
+
+	p.onRawMessage(`{
+		"msgtype": "richText",
+		"msgId": "msg-quoted-order-1",
+		"conversationType": "1",
+		"conversationId": "conv-1",
+		"senderStaffId": "user-1",
+		"senderNick": "Alice",
+		"sessionWebhook": "https://example.invalid/webhook",
+		"robotCode": "robot-from-callback",
+		"content": {
+			"richText": [
+				{"text": "正文 "},
+				{"downloadCode": "dc-body-picture"}
+			]
+		},
+		"text": {
+			"content": "正文",
+			"isReplyMsg": true,
+			"repliedMsg": {
+				"msgType": "picture",
+				"content": {"downloadCode": "dc-quoted-picture"}
+			}
+		}
+	}`)
+
+	if got == nil {
+		t.Fatal("handler was not called")
+	}
+	want := "[cc-quote type=picture chars=3 shown=3 truncated=0]\n" +
+		"[cc-quote-content]\n[图1]\n[/cc-quote-content]\n" +
+		"[cc-attachments]\n（含 2 张图片：[图1] 来自引用；[图2] 来自本条）\n[/cc-attachments]\n\n正文 [图2]"
+	if got.Content != want {
+		t.Errorf("Content = %q, want %q", got.Content, want)
+	}
+	if len(got.Images) != 2 {
+		t.Fatalf("Images len = %d, want 2", len(got.Images))
+	}
+	if string(got.Images[0].Data) != "quote-image" {
+		t.Errorf("Images[0] = %q, want quoted image first", got.Images[0].Data)
+	}
+	if string(got.Images[1].Data) != "body-image" {
+		t.Errorf("Images[1] = %q, want body image second", got.Images[1].Data)
+	}
+}
+
+func TestOnRawMessage_FailedQuotedImageKeepsNumberAlignment(t *testing.T) {
+	// The quoted image fails to download but still consumes [图1]; the body
+	// image is mounted and must be reported as [图2], not [图1].
+	imageSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write([]byte("body-image"))
+	}))
+	defer imageSrv.Close()
+
+	rt := &dingtalkDownloadRT{
+		accessToken:      "tok-failed-quote",
+		downloadURL:      imageSrv.URL,
+		failDownloadCode: "dc-quote-fail",
+	}
+
+	var got *core.Message
+	p := &Platform{
+		robotCode:  "robot-1",
+		httpClient: &http.Client{Transport: rt},
+		handler: func(_ core.Platform, msg *core.Message) {
+			got = msg
+		},
+	}
+
+	p.onRawMessage(`{
+		"msgtype": "richText",
+		"msgId": "msg-failed-quote-1",
+		"conversationType": "1",
+		"conversationId": "conv-1",
+		"senderStaffId": "user-1",
+		"senderNick": "Alice",
+		"sessionWebhook": "https://example.invalid/webhook",
+		"robotCode": "robot-from-callback",
+		"content": {
+			"richText": [
+				{"text": "正文 "},
+				{"downloadCode": "dc-body-ok"}
+			]
+		},
+		"text": {
+			"content": "正文",
+			"isReplyMsg": true,
+			"repliedMsg": {
+				"msgType": "picture",
+				"content": {"downloadCode": "dc-quote-fail"}
+			}
+		}
+	}`)
+
+	if got == nil {
+		t.Fatal("handler was not called")
+	}
+	want := "[cc-quote type=picture chars=3 shown=3 truncated=0]\n" +
+		"[cc-quote-content]\n[图1]\n[/cc-quote-content]\n" +
+		"[cc-attachments]\n（含 1 张图片：[图2] 来自本条）\n[/cc-attachments]\n\n正文 [图2]"
+	if got.Content != want {
+		t.Errorf("Content = %q, want %q", got.Content, want)
+	}
+	if len(got.Images) != 1 {
+		t.Fatalf("Images len = %d, want 1 (body image only)", len(got.Images))
+	}
+	if string(got.Images[0].Data) != "body-image" {
+		t.Errorf("Images[0] = %q, want body-image", got.Images[0].Data)
 	}
 }
 
@@ -749,7 +1460,7 @@ func TestExtractRichText(t *testing.T) {
 					map[string]interface{}{"text": "done"},
 				},
 			},
-			want:         "See image: done",
+			want:         "See image: [图]done",
 			wantPictures: []richTextImageDownload{{DownloadCode: "v1-code", FallbackCode: "legacy-code"}},
 		},
 		{
@@ -771,6 +1482,24 @@ func TestExtractRichText(t *testing.T) {
 				t.Errorf("extractRichText() picture codes = %v, want %v", pictures, tt.wantPictures)
 			}
 		})
+	}
+}
+
+func TestExtractRichText_ImagePositionPlaceholder(t *testing.T) {
+	content := map[string]interface{}{"richText": []interface{}{
+		map[string]interface{}{"text": "第一行\n"},
+		map[string]interface{}{"downloadCode": "dc-1"},
+		map[string]interface{}{"text": "\n第三行"},
+	}}
+	text, pics := extractRichText(content)
+	if len(pics) != 1 {
+		t.Fatalf("pics = %d, want 1", len(pics))
+	}
+	if !strings.Contains(text, "[图]") {
+		t.Errorf("missing image placeholder in %q", text)
+	}
+	if !strings.Contains(text, "第一行") || !strings.Contains(text, "第三行") {
+		t.Errorf("text lost: %q", text)
 	}
 }
 
@@ -1132,7 +1861,7 @@ func TestOnRawMessage_RichTextForwardsInlineImage(t *testing.T) {
 		if rc, ok := msg.ReplyCtx.(replyContext); !ok || rc.sessionWebhookExpiredTime != 1700000000123 {
 			t.Fatalf("callback expiry not preserved: %#v", msg.ReplyCtx)
 		}
-		if msg.Content != "Please inspect this screenshot" {
+		if msg.Content != "Please inspect [图1]this screenshot" {
 			t.Fatalf("Content = %q, want rich text", msg.Content)
 		}
 		if len(msg.Images) != 1 {
@@ -1297,6 +2026,268 @@ func TestHandleFileMessage_BuildsFileAttachmentWithName(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("handler never invoked with file message")
 	}
+}
+
+func TestDownloadQuotedImage(t *testing.T) {
+	const imageBody = "png-bytes"
+
+	imageSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write([]byte(imageBody))
+	}))
+	defer imageSrv.Close()
+
+	t.Run("downloads picture with robot override", func(t *testing.T) {
+		rt := &dingtalkDownloadRT{
+			accessToken: "tok-quoted-image",
+			downloadURL: imageSrv.URL,
+		}
+		p := &Platform{
+			clientID:     "cid",
+			clientSecret: "csec",
+			robotCode:    "robot-1",
+			httpClient:   &http.Client{Transport: rt},
+		}
+
+		raw := `{"downloadCode":"dc-1"}`
+		img, err := p.downloadQuotedImage(&repliedMessage{MsgType: "picture", Content: json.RawMessage(raw)}, "robot-quoted")
+		if err != nil {
+			t.Fatalf("downloadQuotedImage() error = %v", err)
+		}
+		if img == nil {
+			t.Fatal("expected image attachment, got nil")
+		}
+		if string(img.Data) != imageBody {
+			t.Errorf("image data = %q, want %q", img.Data, imageBody)
+		}
+		if img.MimeType != "image/png" {
+			t.Errorf("MimeType = %q, want image/png", img.MimeType)
+		}
+		if rt.requestRobotCode != "robot-quoted" {
+			t.Errorf("request robotCode = %q, want robot-quoted", rt.requestRobotCode)
+		}
+		if len(rt.requestDownloadCodes) != 1 || rt.requestDownloadCodes[0] != "dc-1" {
+			t.Errorf("download codes = %v, want [dc-1]", rt.requestDownloadCodes)
+		}
+	})
+
+	t.Run("nil message returns nil", func(t *testing.T) {
+		p := &Platform{}
+		img, err := p.downloadQuotedImage(nil, "")
+		if err != nil || img != nil {
+			t.Fatalf("downloadQuotedImage(nil) = (%v, %v), want (nil, nil)", img, err)
+		}
+	})
+
+	t.Run("missing downloadCode returns error", func(t *testing.T) {
+		p := &Platform{}
+		_, err := p.downloadQuotedImage(&repliedMessage{MsgType: "picture", Content: json.RawMessage(`{}`)}, "")
+		if err == nil {
+			t.Fatal("expected error for missing downloadCode")
+		}
+	})
+}
+
+func TestQuotedFile(t *testing.T) {
+	const fileBody = "pdf-bytes"
+	const fileName = "制度.pdf"
+
+	fileSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/pdf")
+		_, _ = w.Write([]byte(fileBody))
+	}))
+	defer fileSrv.Close()
+
+	t.Run("downloads file with original name", func(t *testing.T) {
+		rt := &dingtalkDownloadRT{
+			accessToken: "tok-quoted-file",
+			downloadURL: fileSrv.URL,
+		}
+		p := &Platform{
+			clientID:     "cid",
+			clientSecret: "csec",
+			robotCode:    "robot-1",
+			httpClient:   &http.Client{Transport: rt},
+		}
+
+		raw := `{"downloadCode":"dc","fileName":"` + fileName + `"}`
+		file, err := p.downloadQuotedFile(&repliedMessage{MsgType: "file", Content: json.RawMessage(raw)})
+		if err != nil {
+			t.Fatalf("downloadQuotedFile() error = %v", err)
+		}
+		if file == nil {
+			t.Fatal("expected file attachment, got nil")
+		}
+		if file.FileName != fileName {
+			t.Errorf("FileName = %q, want %q", file.FileName, fileName)
+		}
+		if string(file.Data) != fileBody {
+			t.Errorf("file data = %q, want %q", file.Data, fileBody)
+		}
+		if file.MimeType != "application/pdf" {
+			t.Errorf("MimeType = %q, want application/pdf", file.MimeType)
+		}
+		if len(rt.requestDownloadCodes) != 1 || rt.requestDownloadCodes[0] != "dc" {
+			t.Errorf("download codes = %v, want [dc]", rt.requestDownloadCodes)
+		}
+	})
+
+	t.Run("nil message returns nil", func(t *testing.T) {
+		p := &Platform{}
+		file, err := p.downloadQuotedFile(nil)
+		if err != nil || file != nil {
+			t.Fatalf("downloadQuotedFile(nil) = (%v, %v), want (nil, nil)", file, err)
+		}
+	})
+
+	t.Run("missing downloadCode returns error", func(t *testing.T) {
+		p := &Platform{}
+		_, err := p.downloadQuotedFile(&repliedMessage{MsgType: "file", Content: json.RawMessage(`{"fileName":"x.pdf"}`)})
+		if err == nil {
+			t.Fatal("expected error for missing downloadCode")
+		}
+	})
+
+	t.Run("invalid JSON returns error", func(t *testing.T) {
+		p := &Platform{}
+		_, err := p.downloadQuotedFile(&repliedMessage{MsgType: "file", Content: json.RawMessage(`not-json`)})
+		if err == nil {
+			t.Fatal("expected error for invalid JSON")
+		}
+	})
+}
+
+func TestOnRawMessage_QuotedFileRendersNumberedPlaceholder(t *testing.T) {
+	const fileBody = "pdf-bytes"
+	const fileName = "制度.pdf"
+
+	fileSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/pdf")
+		_, _ = w.Write([]byte(fileBody))
+	}))
+	defer fileSrv.Close()
+
+	rt := &dingtalkDownloadRT{
+		accessToken: "tok-quoted-file-e2e",
+		downloadURL: fileSrv.URL,
+	}
+
+	var got *core.Message
+	p := &Platform{
+		clientID:     "cid",
+		clientSecret: "csec",
+		robotCode:    "robot-1",
+		httpClient:   &http.Client{Transport: rt},
+		handler: func(_ core.Platform, msg *core.Message) {
+			got = msg
+		},
+	}
+
+	p.onRawMessage(`{
+		"msgtype": "text",
+		"msgId": "msg-quoted-file-1",
+		"conversationType": "1",
+		"conversationId": "conv-1",
+		"senderStaffId": "user-1",
+		"senderNick": "Alice",
+		"sessionWebhook": "https://example.invalid/webhook",
+		"text": {
+			"content": "继续",
+			"isReplyMsg": true,
+			"repliedMsg": {
+				"msgId": "q-file",
+				"msgType": "file",
+				"content": {"downloadCode": "dc-quoted-file", "fileName": "制度.pdf"}
+			}
+		}
+	}`)
+
+	if got == nil {
+		t.Fatal("handler was not called")
+	}
+	want := "[cc-quote original_msg_id=q-file type=file chars=11 shown=11 truncated=0]\n" +
+		"[cc-quote-content]\n[文件1] 制度.pdf\n[/cc-quote-content]\n" +
+		"[cc-attachments]\n（含 1 个文件：[文件1] 来自引用）\n[/cc-attachments]\n\n继续"
+	if got.Content != want {
+		t.Errorf("Content = %q, want %q", got.Content, want)
+	}
+	if len(got.Files) != 1 || got.Files[0].FileName != fileName {
+		t.Fatalf("Files = %+v, want one file named %q", got.Files, fileName)
+	}
+}
+
+func TestQuotedAudio(t *testing.T) {
+	t.Run("returns recognition text without downloading", func(t *testing.T) {
+		rt := &countingRT{}
+		p := &Platform{httpClient: &http.Client{Transport: rt}}
+
+		raw := `{"downloadCode":"dc","recognition":"  帮我查下这个病人  "}`
+		got := p.quotedAudioText(&repliedMessage{MsgType: "audio", Content: json.RawMessage(raw)})
+		if got != "帮我查下这个病人" {
+			t.Errorf("quotedAudioText() = %q, want %q", got, "帮我查下这个病人")
+		}
+		if rt.calls != 0 {
+			t.Errorf("made %d HTTP requests, want 0 (recognition should not download)", rt.calls)
+		}
+	})
+
+	t.Run("empty recognition returns empty", func(t *testing.T) {
+		p := &Platform{}
+		got := p.quotedAudioText(&repliedMessage{MsgType: "audio", Content: json.RawMessage(`{"downloadCode":"dc"}`)})
+		if got != "" {
+			t.Errorf("quotedAudioText() = %q, want empty", got)
+		}
+	})
+
+	t.Run("nil or invalid content returns empty", func(t *testing.T) {
+		p := &Platform{}
+		if got := p.quotedAudioText(nil); got != "" {
+			t.Errorf("quotedAudioText(nil) = %q, want empty", got)
+		}
+		if got := p.quotedAudioText(&repliedMessage{MsgType: "audio", Content: json.RawMessage(`not-json`)}); got != "" {
+			t.Errorf("quotedAudioText(invalid JSON) = %q, want empty", got)
+		}
+	})
+}
+
+func TestQuotedLocation(t *testing.T) {
+	t.Run("parses coordinates", func(t *testing.T) {
+		p := &Platform{}
+		raw := `{"latitude":1,"longitude":2,"title":"医院"}`
+		loc := p.extractQuotedLocation(&repliedMessage{MsgType: "location", Content: json.RawMessage(raw)})
+		if loc == nil {
+			t.Fatal("expected location attachment, got nil")
+		}
+		if loc.Latitude != 1 {
+			t.Errorf("Latitude = %v, want 1", loc.Latitude)
+		}
+		if loc.Longitude != 2 {
+			t.Errorf("Longitude = %v, want 2", loc.Longitude)
+		}
+	})
+
+	t.Run("nil or incomplete content returns nil", func(t *testing.T) {
+		p := &Platform{}
+		if loc := p.extractQuotedLocation(nil); loc != nil {
+			t.Errorf("extractQuotedLocation(nil) = %v, want nil", loc)
+		}
+		if loc := p.extractQuotedLocation(&repliedMessage{MsgType: "location", Content: json.RawMessage(`{"latitude":1}`)}); loc != nil {
+			t.Errorf("extractQuotedLocation(missing longitude) = %v, want nil", loc)
+		}
+		if loc := p.extractQuotedLocation(&repliedMessage{MsgType: "location", Content: json.RawMessage(`not-json`)}); loc != nil {
+			t.Errorf("extractQuotedLocation(invalid JSON) = %v, want nil", loc)
+		}
+	})
+}
+
+// countingRT records HTTP calls so tests can assert that no download happened.
+type countingRT struct {
+	calls int
+}
+
+func (c *countingRT) RoundTrip(req *http.Request) (*http.Response, error) {
+	c.calls++
+	return nil, fmt.Errorf("unexpected HTTP request: %s", req.URL)
 }
 
 // dingtalkDownloadRT mocks /v1.0/oauth2/accessToken and
@@ -1726,7 +2717,8 @@ func TestOnRawMessage_RichTextWithReplyEnrichesContent(t *testing.T) {
 	if got == nil {
 		t.Fatal("handler was not called for richText reply message")
 	}
-	expected := "引用: \"what about the bug?\"\n\nplease check this"
+	expected := "[cc-quote type=text chars=19 shown=19 truncated=0]\n" +
+		"[cc-quote-content]\nwhat about the bug?\n[/cc-quote-content]\n\nplease check this"
 	if got.Content != expected {
 		t.Errorf("message content = %q, want %q", got.Content, expected)
 	}
@@ -1771,12 +2763,28 @@ func TestOnRawMessage_RichTextWithoutIsReplyMsgUsesRichTextBody(t *testing.T) {
 	if got == nil {
 		t.Fatal("handler was not called for richText message without isReplyMsg")
 	}
-	if strings.HasPrefix(got.Content, "引用: ") {
+	if strings.HasPrefix(got.Content, "引用") {
 		t.Errorf("message content = %q, must not carry the quote prefix when isReplyMsg is absent", got.Content)
 	}
 	want := "from richtext array"
 	if got.Content != want {
 		t.Errorf("message content = %q, want %q (richText array body, guard must be skipped)", got.Content, want)
+	}
+}
+
+// TestRepliedMessage_MetadataFields verifies that msgId and senderId from the
+// quoted message payload survive JSON unmarshalling.
+func TestRepliedMessage_MetadataFields(t *testing.T) {
+	var msg repliedMessage
+	raw := `{"msgId":"msg-9","senderId":"user-7","msgType":"picture","content":{"downloadCode":"dc-1"}}`
+	if err := json.Unmarshal([]byte(raw), &msg); err != nil {
+		t.Fatal(err)
+	}
+	if msg.MsgID != "msg-9" {
+		t.Errorf("MsgID = %q, want msg-9", msg.MsgID)
+	}
+	if msg.SenderID != "user-7" {
+		t.Errorf("SenderID = %q, want user-7", msg.SenderID)
 	}
 }
 
@@ -1817,12 +2825,185 @@ func TestOnRawMessage_RichTextReplyFlagWithoutRepliedMsgUsesRichTextBody(t *test
 	if got == nil {
 		t.Fatal("handler was not called for richText message with isReplyMsg but no repliedMsg")
 	}
-	if strings.HasPrefix(got.Content, "引用: ") {
+	if strings.HasPrefix(got.Content, "引用") {
 		t.Errorf("message content = %q, must not carry the quote prefix when repliedMsg is absent", got.Content)
 	}
 	want := "from richtext array"
 	if got.Content != want {
 		t.Errorf("message content = %q, want %q (richText array body, guard must require repliedMsg)", got.Content, want)
+	}
+}
+
+func TestAtUsersLine(t *testing.T) {
+	data := &chatbot.BotCallbackDataModel{AtUsers: []chatbot.BotCallbackDataAtUserModel{
+		{StaffId: "1001"},
+		{DingtalkId: "enc-1"},
+		{StaffId: "1001"},
+		{},
+	}}
+	got := atUsersLine(data)
+	want := "[@: 1001,enc-1]"
+	if got != want {
+		t.Errorf("atUsersLine() = %q, want %q", got, want)
+	}
+
+	if got := atUsersLine(nil); got != "" {
+		t.Errorf("nil data should yield empty, got %q", got)
+	}
+	if got := atUsersLine(&chatbot.BotCallbackDataModel{}); got != "" {
+		t.Errorf("no mentions should yield empty, got %q", got)
+	}
+}
+
+func TestDeliver_InsertsAtUsersLine(t *testing.T) {
+	var got *core.Message
+	p := &Platform{handler: func(_ core.Platform, msg *core.Message) { got = msg }}
+	msg := &core.Message{Content: "正文"}
+	p.deliver(msg, &chatbot.BotCallbackDataModel{AtUsers: []chatbot.BotCallbackDataAtUserModel{
+		{StaffId: "1001"},
+	}})
+	if got != msg {
+		t.Fatal("handler did not receive the message")
+	}
+	if !strings.HasPrefix(got.Content, "[@: 1001]") {
+		t.Errorf("content = %q, want mention prefix", got.Content)
+	}
+
+	// Empty content is replaced by the mention line so the message is not dropped.
+	empty := &core.Message{}
+	p.deliver(empty, &chatbot.BotCallbackDataModel{AtUsers: []chatbot.BotCallbackDataAtUserModel{
+		{StaffId: "1002"},
+	}})
+	if empty.Content != "[@: 1002]" {
+		t.Errorf("empty content = %q, want mention line", empty.Content)
+	}
+
+	// With a quoted block, the mention line goes between quote and body.
+	quoted := &core.Message{Content: "[cc-quote original_msg_id=m1 type=text]\n" +
+		"[cc-quote-content]\n原文\n[/cc-quote-content]\n\n看看这个问题"}
+	p.deliver(quoted, &chatbot.BotCallbackDataModel{AtUsers: []chatbot.BotCallbackDataAtUserModel{
+		{StaffId: "1003"},
+	}})
+	want := "[cc-quote original_msg_id=m1 type=text]\n" +
+		"[cc-quote-content]\n原文\n[/cc-quote-content]\n\n[@: 1003]看看这个问题"
+	if quoted.Content != want {
+		t.Errorf("quoted content = %q, want %q", quoted.Content, want)
+	}
+
+	// Blanks left where an @ was stripped out are removed.
+	spaced := &core.Message{Content: "[cc-quote original_msg_id=m1 type=text]\n" +
+		"[cc-quote-content]\n原文\n[/cc-quote-content]\n\n   测试引用"}
+	p.deliver(spaced, &chatbot.BotCallbackDataModel{AtUsers: []chatbot.BotCallbackDataAtUserModel{
+		{StaffId: "1004"},
+	}})
+	want = "[cc-quote original_msg_id=m1 type=text]\n" +
+		"[cc-quote-content]\n原文\n[/cc-quote-content]\n\n[@: 1004]测试引用"
+	if spaced.Content != want {
+		t.Errorf("spaced content = %q, want %q", spaced.Content, want)
+	}
+
+	// Built-in commands are handed to the engine untouched: filling a
+	// mention at the leading blank would push "/new" off the front and
+	// stop it from being recognized as a command.
+	trailing := &core.Message{Content: "/new "}
+	p.deliver(trailing, &chatbot.BotCallbackDataModel{AtUsers: []chatbot.BotCallbackDataAtUserModel{
+		{StaffId: "1005"},
+	}})
+	if want := "/new "; trailing.Content != want {
+		t.Errorf("command content = %q, want unchanged %q", trailing.Content, want)
+	}
+
+	leading := &core.Message{Content: " /new"}
+	p.deliver(leading, &chatbot.BotCallbackDataModel{AtUsers: []chatbot.BotCallbackDataAtUserModel{
+		{StaffId: "1006"},
+	}})
+	if want := " /new"; leading.Content != want {
+		t.Errorf("leading command content = %q, want unchanged %q", leading.Content, want)
+	}
+
+	// An internal doubled blank marks a mid-sentence mention.
+	mid := &core.Message{Content: "麻烦  看一下"}
+	p.deliver(mid, &chatbot.BotCallbackDataModel{AtUsers: []chatbot.BotCallbackDataAtUserModel{
+		{StaffId: "1007"},
+	}})
+	if want := "麻烦 [@: 1007] 看一下"; mid.Content != want {
+		t.Errorf("mid mention content = %q, want %q", mid.Content, want)
+	}
+
+	// Multiple mentions in one slot are rendered side by side.
+	multi := &core.Message{Content: "  看下"}
+	p.deliver(multi, &chatbot.BotCallbackDataModel{AtUsers: []chatbot.BotCallbackDataAtUserModel{
+		{StaffId: "1008"},
+		{StaffId: "1009"},
+	}})
+	if want := "[@: 1008] [@: 1009]看下"; multi.Content != want {
+		t.Errorf("multi mention content = %q, want %q", multi.Content, want)
+	}
+}
+
+func TestDeliver_SkipsMentionFillForBuiltinCommands(t *testing.T) {
+	var got *core.Message
+	p := &Platform{handler: func(_ core.Platform, msg *core.Message) { got = msg }}
+	data := &chatbot.BotCallbackDataModel{AtUsers: []chatbot.BotCallbackDataAtUserModel{
+		{StaffId: "2001"},
+	}}
+
+	for _, content := range []string{"/new", " /new", "\t/stop", "/help 怎么用", "/ne"} {
+		msg := &core.Message{Content: content}
+		p.deliver(msg, data)
+		if got != msg {
+			t.Fatal("handler did not receive the message")
+		}
+		if msg.Content != content {
+			t.Errorf("content = %q, want unchanged %q for builtin command", msg.Content, content)
+		}
+	}
+
+	// An unknown slash command is not built-in; it falls through to the
+	// agent, so the mention is still filled.
+	unknown := &core.Message{Content: " /foo"}
+	p.deliver(unknown, data)
+	if want := "[@: 2001]/foo"; unknown.Content != want {
+		t.Errorf("unknown command content = %q, want %q", unknown.Content, want)
+	}
+
+	// Ordinary text still gets the mention filled.
+	plain := &core.Message{Content: " 你好"}
+	p.deliver(plain, data)
+	if want := "[@: 2001]你好"; plain.Content != want {
+		t.Errorf("plain content = %q, want %q", plain.Content, want)
+	}
+}
+
+func TestExtractRichText_NestedContentArray(t *testing.T) {
+	payload := map[string]any{
+		"content": map[string]any{
+			"richText": []any{
+				map[string]any{"downloadCode": "dc1"},
+				map[string]any{"content": "后半段文字"},
+			},
+		},
+	}
+	text, pics := extractRichText(payload)
+	if text != "[图]后半段文字" {
+		t.Errorf("text = %q, want %q", text, "[图]后半段文字")
+	}
+	if len(pics) != 1 || pics[0].DownloadCode != "dc1" {
+		t.Errorf("pictures = %+v", pics)
+	}
+}
+
+func TestDescribeJSON_ShapeOnly(t *testing.T) {
+	shape := describeJSON(map[string]any{
+		"text": "秘密内容",
+		"n":    float64(1),
+		"arr":  []any{map[string]any{"ok": true}},
+	})
+	if strings.Contains(shape, "秘密内容") {
+		t.Errorf("describeJSON leaked a value: %s", shape)
+	}
+	if !strings.Contains(shape, "text:string") || !strings.Contains(shape, "n:number") {
+		t.Errorf("unexpected shape: %s", shape)
 	}
 }
 

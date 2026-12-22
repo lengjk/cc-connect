@@ -61,6 +61,13 @@ func (h *HookConfig) timeoutDuration() time.Duration {
 	return 10 * time.Second
 }
 
+// HookAttachment describes a file saved to disk for a hook handler to consume.
+type HookAttachment struct {
+	Kind string `json:"kind"`           // "image"
+	Name string `json:"name,omitempty"` // file name inside the message directory
+	Path string `json:"path"`           // absolute path on disk
+}
+
 // HookEvent is the payload delivered to hook handlers.
 type HookEvent struct {
 	Event      HookEventType `json:"event"`
@@ -74,9 +81,10 @@ type HookEvent struct {
 	// ExtraContent is the platform context sent to the agent ahead of
 	// Content, such as the message the user quoted. A reply that only
 	// mentions the bot carries its whole request here.
-	ExtraContent string         `json:"extra_content,omitempty"`
-	Error        string         `json:"error,omitempty"`
-	Extra        map[string]any `json:"extra,omitempty"`
+	ExtraContent string           `json:"extra_content,omitempty"`
+	Error        string           `json:"error,omitempty"`
+	Attachments  []HookAttachment `json:"attachments,omitempty"`
+	Extra        map[string]any   `json:"extra,omitempty"`
 }
 
 // HookManager dispatches lifecycle events to configured hook handlers.
@@ -157,6 +165,23 @@ func (hm *HookManager) Emit(event HookEvent) {
 			hm.execute(h, event)
 		}
 	}
+}
+
+// Has reports whether any hook is configured for the given event (including a
+// wildcard hook). It lets callers skip expensive work (e.g. saving attachments)
+// when nothing is listening.
+func (hm *HookManager) Has(event HookEventType) bool {
+	if hm == nil {
+		return false
+	}
+	hm.mu.RLock()
+	defer hm.mu.RUnlock()
+	for i := range hm.hooks {
+		if matchEvent(hm.hooks[i].Event, string(event)) {
+			return true
+		}
+	}
+	return false
 }
 
 // matchEvent checks if a hook's event pattern matches the fired event.
@@ -290,6 +315,11 @@ func eventToEnv(e HookEvent) []string {
 	}
 	if e.Error != "" {
 		env = append(env, "CC_HOOK_ERROR="+e.Error)
+	}
+	if len(e.Attachments) > 0 {
+		if b, err := json.Marshal(e.Attachments); err == nil {
+			env = append(env, "CC_HOOK_ATTACHMENTS="+string(b))
+		}
 	}
 	return env
 }

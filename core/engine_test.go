@@ -13785,6 +13785,51 @@ func TestBuildSenderPrompt_FallbackWithoutChannelKey(t *testing.T) {
 	}
 }
 
+func TestBuildSenderPromptWithMsgID_IncludesMsgID(t *testing.T) {
+	e := newTestEngine()
+	e.SetInjectSender(true)
+
+	result := e.buildSenderPromptWithMsgID("hello", "staff1", "Alice", "dingtalk", "dingtalk:g:cidXXX:staff1", "cidXXX", "msgXYZ==", 0)
+	expected := "[cc-connect sender_id=staff1 sender_name=\"Alice\" platform=dingtalk chat_id=cidXXX msg_id=msgXYZ==]\nhello"
+	if result != expected {
+		t.Fatalf("got %q, want %q", result, expected)
+	}
+}
+
+func TestBuildSenderPromptWithMsgID_OmitsEmptyMsgID(t *testing.T) {
+	e := newTestEngine()
+	e.SetInjectSender(true)
+
+	result := e.buildSenderPromptWithMsgID("hello", "staff1", "Alice", "dingtalk", "dingtalk:g:cidXXX:staff1", "cidXXX", "", 0)
+	expected := "[cc-connect sender_id=staff1 sender_name=\"Alice\" platform=dingtalk chat_id=cidXXX]\nhello"
+	if result != expected {
+		t.Fatalf("got %q, want %q", result, expected)
+	}
+}
+
+func TestBuildSenderPromptWithMsgID_WithoutUserName(t *testing.T) {
+	e := newTestEngine()
+	e.SetInjectSender(true)
+
+	result := e.buildSenderPromptWithMsgID("hello", "staff1", "", "dingtalk", "dingtalk:g:cidXXX:staff1", "cidXXX", "msgXYZ==", 0)
+	expected := "[cc-connect sender_id=staff1 platform=dingtalk chat_id=cidXXX msg_id=msgXYZ==]\nhello"
+	if result != expected {
+		t.Fatalf("got %q, want %q", result, expected)
+	}
+}
+
+func TestBuildSenderPromptWithMsgID_SanitizesMsgID(t *testing.T) {
+	e := newTestEngine()
+	e.SetInjectSender(true)
+
+	// Newlines and the header's closing bracket must not leak into the header.
+	result := e.buildSenderPromptWithMsgID("hello", "staff1", "Alice", "dingtalk", "dingtalk:g:cidXXX:staff1", "cidXXX", "m\n1]2", 0)
+	expected := "[cc-connect sender_id=staff1 sender_name=\"Alice\" platform=dingtalk chat_id=cidXXX msg_id=m12]\nhello"
+	if result != expected {
+		t.Fatalf("got %q, want %q", result, expected)
+	}
+}
+
 func TestResolveLocalDirPath_RejectsTraversal(t *testing.T) {
 	base := t.TempDir()
 	_, err := resolveLocalDirPath("../../etc", base)
@@ -19554,6 +19599,411 @@ func TestProcessInteractiveEvents_StreamingCard_BareNoReply_Suppressed(t *testin
 	}
 	if strings.Contains(card.finalContent(), "NO_REPLY") {
 		t.Fatalf("silent reply leaked NO_REPLY into the streaming card: %q", card.finalContent())
+	}
+}
+
+func TestResetOnIdleNotifies(t *testing.T) {
+	e := &Engine{}
+	if !e.resetOnIdleNotifies() {
+		t.Error("default should notify")
+	}
+	no := false
+	e.SetResetOnIdleNotify(&no)
+	if e.resetOnIdleNotifies() {
+		t.Error("explicit false should silence the notice")
+	}
+	yes := true
+	e.SetResetOnIdleNotify(&yes)
+	if !e.resetOnIdleNotifies() {
+		t.Error("explicit true should notify")
+	}
+}
+
+// --- Mid-turn append ---
+
+type midTurnTestSession struct {
+	controllableAgentSession
+	mu         sync.Mutex
+	midPrompts []string
+	sent       []string
+}
+
+func (s *midTurnTestSession) Send(prompt string, _ string, _ []ImageAttachment, _ []FileAttachment) error {
+	s.mu.Lock()
+	s.sent = append(s.sent, prompt)
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *midTurnTestSession) SendMidTurn(prompt string, _ string, _ []ImageAttachment, _ []FileAttachment) error {
+	s.mu.Lock()
+	s.midPrompts = append(s.midPrompts, prompt)
+	s.mu.Unlock()
+	return nil
+}
+
+func newMidTurnTestSession(id string) *midTurnTestSession {
+	return &midTurnTestSession{
+		controllableAgentSession: controllableAgentSession{
+			sessionID: id,
+			alive:     true,
+			events:    make(chan Event, 16),
+			closed:    make(chan struct{}),
+		},
+	}
+}
+
+func newMidTurnTestEngine(sess AgentSession) *Engine {
+	p := &stubPlatformEngine{n: "test"}
+	e := NewEngine("test", &controllableAgent{nextSession: sess}, []Platform{p}, "", LangEnglish)
+	return e
+}
+
+// sameSenderAppendState wires an interactive state whose in-flight turn was
+// started by userID.
+func sameSenderAppendState(e *Engine, key string, sess AgentSession, p Platform, userID string) *interactiveState {
+	state := &interactiveState{
+		agentSession:   sess,
+		platform:       p,
+		replyCtx:       "ctx",
+		currentActorID: userID,
+	}
+	e.interactiveMu.Lock()
+	e.interactiveStates[key] = state
+	e.interactiveMu.Unlock()
+	return state
+}
+
+func TestMidTurnAppend_SameSenderInjectsInsteadOfQueueing(t *testing.T) {
+	sess := newMidTurnTestSession("mt-1")
+	e := newMidTurnTestEngine(sess)
+	e.SetMidTurnAppend(true)
+	p := &stubPlatformEngine{n: "test"}
+	key := "test:midturn-same"
+	state := sameSenderAppendState(e, key, sess, p, "u1")
+
+	msg := &Message{SessionKey: key, UserID: "u1", Content: "再补充一句", ReplyCtx: "ctx-2"}
+	if ok := e.queueMessageForBusySession(p, msg, key); !ok {
+		t.Fatal("expected the message to be handled")
+	}
+
+	sess.mu.Lock()
+	got := append([]string(nil), sess.midPrompts...)
+	sess.mu.Unlock()
+	if len(got) != 1 || !strings.Contains(got[0], "再补充一句") {
+		t.Fatalf("SendMidTurn prompts = %v, want one carrying the message", got)
+	}
+
+	state.mu.Lock()
+	queued := len(state.pendingMessages)
+	state.mu.Unlock()
+	if queued != 0 {
+		t.Fatalf("pendingMessages = %d, want 0 (message was appended, not queued)", queued)
+	}
+
+	if sent := p.getSent(); len(sent) == 0 {
+		t.Error("expected an ack reply for the appended message")
+	}
+}
+
+func TestMidTurnAppend_RecordsAppendedMessageInHistory(t *testing.T) {
+	sess := newMidTurnTestSession("mt-history")
+	e := newMidTurnTestEngine(sess)
+	e.SetMidTurnAppend(true)
+	p := &stubPlatformEngine{n: "test"}
+	key := "test:midturn-history"
+	state := sameSenderAppendState(e, key, sess, p, "u1")
+	state.busySession = e.sessions.GetOrCreateActive(key)
+
+	msg := &Message{SessionKey: key, UserID: "u1", Content: "再补充一句", ReplyCtx: "ctx-2"}
+	if ok := e.queueMessageForBusySession(p, msg, key); !ok {
+		t.Fatal("expected the message to be handled")
+	}
+
+	hist := state.busySession.GetHistory(0)
+	if len(hist) != 1 || hist[0].Role != "user" || hist[0].Content != "再补充一句" {
+		t.Fatalf("history = %+v, want one user entry for the appended message", hist)
+	}
+}
+
+// midTurnBroadcastPlatform records the user-message events an engine pushes
+// to UI clients when a mid-turn message is appended.
+type midTurnBroadcastPlatform struct {
+	*stubPlatformEngine
+	mu     sync.Mutex
+	events []UserMessageEvent
+}
+
+func (p *midTurnBroadcastPlatform) BroadcastUserMessage(ev UserMessageEvent) {
+	p.mu.Lock()
+	p.events = append(p.events, ev)
+	p.mu.Unlock()
+}
+
+func TestMidTurnAppend_BroadcastsUserMessageToBridge(t *testing.T) {
+	sess := newMidTurnTestSession("mt-broadcast")
+	p := &midTurnBroadcastPlatform{stubPlatformEngine: &stubPlatformEngine{n: "web"}}
+	e := NewEngine("test", &controllableAgent{nextSession: sess}, []Platform{p}, "", LangEnglish)
+	e.SetMidTurnAppend(true)
+	key := "test:midturn-broadcast"
+	state := sameSenderAppendState(e, key, sess, p, "u1")
+	state.busySession = e.sessions.GetOrCreateActive(key)
+
+	msg := &Message{
+		SessionKey: key, UserID: "u1", UserName: "冷进凯",
+		Content: "再补充一句", ReplyCtx: "ctx-2",
+		Platform: "dingtalk", MessageID: "msg-1",
+	}
+	if ok := e.queueMessageForBusySession(p, msg, key); !ok {
+		t.Fatal("expected the message to be handled")
+	}
+
+	p.mu.Lock()
+	events := append([]UserMessageEvent(nil), p.events...)
+	p.mu.Unlock()
+	if len(events) != 1 {
+		t.Fatalf("broadcast events = %d, want 1", len(events))
+	}
+	ev := events[0]
+	if ev.SessionKey != key || ev.Content != "再补充一句" || ev.MessageID != "msg-1" || ev.OriginPlatform != "dingtalk" {
+		t.Fatalf("broadcast event = %+v", ev)
+	}
+}
+
+func TestMidTurnAppend_OtherSenderStillQueues(t *testing.T) {
+	sess := newMidTurnTestSession("mt-2")
+	e := newMidTurnTestEngine(sess)
+	e.SetMidTurnAppend(true)
+	p := &stubPlatformEngine{n: "test"}
+	key := "test:midturn-other"
+	state := sameSenderAppendState(e, key, sess, p, "u1")
+
+	msg := &Message{SessionKey: key, UserID: "u2", Content: "我是另一个人", ReplyCtx: "ctx-2"}
+	if ok := e.queueMessageForBusySession(p, msg, key); !ok {
+		t.Fatal("expected the message to be handled")
+	}
+
+	sess.mu.Lock()
+	mid := len(sess.midPrompts)
+	sess.mu.Unlock()
+	if mid != 0 {
+		t.Fatalf("SendMidTurn called %d times for a different sender, want 0", mid)
+	}
+	state.mu.Lock()
+	queued := len(state.pendingMessages)
+	state.mu.Unlock()
+	if queued != 1 {
+		t.Fatalf("pendingMessages = %d, want 1", queued)
+	}
+}
+
+func TestMidTurnAppend_DisabledKeepsQueueing(t *testing.T) {
+	sess := newMidTurnTestSession("mt-3")
+	e := newMidTurnTestEngine(sess)
+	// Default is off.
+	p := &stubPlatformEngine{n: "test"}
+	key := "test:midturn-off"
+	state := sameSenderAppendState(e, key, sess, p, "u1")
+
+	msg := &Message{SessionKey: key, UserID: "u1", Content: "追加", ReplyCtx: "ctx-2"}
+	if ok := e.queueMessageForBusySession(p, msg, key); !ok {
+		t.Fatal("expected the message to be handled")
+	}
+
+	sess.mu.Lock()
+	mid := len(sess.midPrompts)
+	sess.mu.Unlock()
+	if mid != 0 {
+		t.Fatalf("SendMidTurn called while disabled, want 0")
+	}
+	state.mu.Lock()
+	queued := len(state.pendingMessages)
+	state.mu.Unlock()
+	if queued != 1 {
+		t.Fatalf("pendingMessages = %d, want 1", queued)
+	}
+}
+
+func TestMidTurnAppend_SlashCommandStillQueues(t *testing.T) {
+	sess := newMidTurnTestSession("mt-4")
+	e := newMidTurnTestEngine(sess)
+	e.SetMidTurnAppend(true)
+	p := &stubPlatformEngine{n: "test"}
+	key := "test:midturn-cmd"
+	state := sameSenderAppendState(e, key, sess, p, "u1")
+
+	msg := &Message{SessionKey: key, UserID: "u1", Content: "/compact", ReplyCtx: "ctx-2"}
+	if ok := e.queueMessageForBusySession(p, msg, key); !ok {
+		t.Fatal("expected the message to be handled")
+	}
+
+	sess.mu.Lock()
+	mid := len(sess.midPrompts)
+	sess.mu.Unlock()
+	if mid != 0 {
+		t.Fatalf("SendMidTurn called for a slash command, want 0")
+	}
+	state.mu.Lock()
+	queued := len(state.pendingMessages)
+	state.mu.Unlock()
+	if queued != 1 {
+		t.Fatalf("pendingMessages = %d, want 1", queued)
+	}
+}
+
+func TestMidTurnAppend_NotifyDisabledSilencesAck(t *testing.T) {
+	sess := newMidTurnTestSession("mt-5")
+	e := newMidTurnTestEngine(sess)
+	e.SetMidTurnAppend(true)
+	no := false
+	e.SetMidTurnAppendNotify(&no)
+	p := &stubPlatformEngine{n: "test"}
+	key := "test:midturn-nonotify"
+	state := sameSenderAppendState(e, key, sess, p, "u1")
+
+	msg := &Message{SessionKey: key, UserID: "u1", Content: "追加但不提示", ReplyCtx: "ctx-2"}
+	if ok := e.queueMessageForBusySession(p, msg, key); !ok {
+		t.Fatal("expected the message to be handled")
+	}
+
+	sess.mu.Lock()
+	mid := len(sess.midPrompts)
+	sess.mu.Unlock()
+	if mid != 1 {
+		t.Fatalf("SendMidTurn calls = %d, want 1 (message must still be appended)", mid)
+	}
+	state.mu.Lock()
+	queued := len(state.pendingMessages)
+	state.mu.Unlock()
+	if queued != 0 {
+		t.Fatalf("pendingMessages = %d, want 0", queued)
+	}
+	if sent := p.getSent(); len(sent) != 0 {
+		t.Errorf("ack should be suppressed, got replies: %v", sent)
+	}
+}
+
+func TestResolveMessageContent_DropEmptyMessages(t *testing.T) {
+	e := NewEngine("test", &controllableAgent{}, nil, "", LangEnglish)
+
+	// Default: empty messages are dropped.
+	if _, keep := e.resolveMessageContent("", &Message{}); keep {
+		t.Error("default should drop an empty message")
+	}
+
+	// Explicit false: keep the turn. With no placeholder configured there is
+	// no built-in text, so the prompt stays empty.
+	no := false
+	e.SetDropEmptyMessages(&no)
+	got, keep := e.resolveMessageContent("", &Message{})
+	if !keep {
+		t.Fatal("explicit false should keep an empty message")
+	}
+	if got != "" {
+		t.Errorf("no built-in text expected, got %q", got)
+	}
+
+	// Attachments always keep the message, regardless of the setting.
+	if _, keep := e.resolveMessageContent("", &Message{Images: []ImageAttachment{{}}}); !keep {
+		t.Error("a message with images must never be dropped")
+	}
+
+	// Non-empty text always passes through untouched.
+	if got, keep := e.resolveMessageContent("hello", &Message{}); !keep || got != "hello" {
+		t.Errorf("content = %q, keep = %v; want hello, true", got, keep)
+	}
+}
+
+func TestResolveMessageContent_CustomPlaceholder(t *testing.T) {
+	e := NewEngine("test", &controllableAgent{}, nil, "", LangEnglish)
+	no := false
+	e.SetDropEmptyMessages(&no)
+
+	e.SetEmptyMessagePlaceholder("自定义占位提示")
+	got, keep := e.resolveMessageContent("", &Message{})
+	if !keep || got != "自定义占位提示" {
+		t.Errorf("content = %q, keep = %v; want 自定义占位提示, true", got, keep)
+	}
+
+	// No built-in text: a blank override yields an empty prompt, but the
+	// message is still kept.
+	e.SetEmptyMessagePlaceholder("   ")
+	got, keep = e.resolveMessageContent("", &Message{})
+	if !keep || got != "" {
+		t.Errorf("blank override should yield no text, got %q keep=%v", got, keep)
+	}
+}
+
+func TestResolveMessageContent_PlaceholderFile(t *testing.T) {
+	e := NewEngine("test", &controllableAgent{}, nil, "", LangEnglish)
+	no := false
+	e.SetDropEmptyMessages(&no)
+	e.SetEmptyMessagePlaceholder("inline")
+
+	path := filepath.Join(t.TempDir(), "placeholder.txt")
+	if err := os.WriteFile(path, []byte("  来自文件  \n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.SetEmptyMessagePlaceholderFile(path)
+	got, keep := e.resolveMessageContent("", &Message{})
+	if !keep || got != "来自文件" {
+		t.Errorf("content = %q, keep = %v; want 来自文件, true", got, keep)
+	}
+
+	// A missing file falls back to the inline text.
+	e.SetEmptyMessagePlaceholderFile(filepath.Join(t.TempDir(), "missing.txt"))
+	got, keep = e.resolveMessageContent("", &Message{})
+	if !keep || got != "inline" {
+		t.Errorf("missing file should fall back to inline text, got %q keep=%v", got, keep)
+	}
+}
+
+func TestResolveMessageContent_PlaceholderVariables(t *testing.T) {
+	e := NewEngine("test", &controllableAgent{}, nil, "", LangEnglish)
+	no := false
+	e.SetDropEmptyMessages(&no)
+	e.SetEmptyMessagePlaceholder("群={{chat_name}} 会话={{channel}} 用户={{user_name}}")
+	got, keep := e.resolveMessageContent("", &Message{
+		ChatName:   "客服群",
+		ChannelKey: "cid123",
+		UserName:   "张三",
+	})
+	if !keep {
+		t.Fatal("expected the message to be kept")
+	}
+	want := "群=客服群 会话=cid123 用户=张三"
+	if got != want {
+		t.Errorf("content = %q, want %q", got, want)
+	}
+}
+
+func TestSaveHookImages(t *testing.T) {
+	e := &Engine{dataDir: t.TempDir()}
+	msg := &Message{
+		MessageID: "msg/1",
+		Images:    []ImageAttachment{{Data: []byte("abc"), MimeType: "image/png"}},
+	}
+	got := e.saveHookImages(msg)
+	if len(got) != 1 {
+		t.Fatalf("saveHookImages() returned %d attachments, want 1", len(got))
+	}
+	if got[0].Kind != "image" || got[0].Path == "" {
+		t.Fatalf("unexpected attachment: %+v", got[0])
+	}
+	data, err := os.ReadFile(got[0].Path)
+	if err != nil {
+		t.Fatalf("read saved image: %v", err)
+	}
+	if string(data) != "abc" {
+		t.Errorf("saved bytes = %q, want abc", data)
+	}
+
+	if e.saveHookImages(&Message{}) != nil {
+		t.Error("message without images must return nil")
+	}
+	empty := &Engine{}
+	if empty.saveHookImages(msg) != nil {
+		t.Error("engine without dataDir must return nil")
 	}
 }
 

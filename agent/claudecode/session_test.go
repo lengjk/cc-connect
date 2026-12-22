@@ -1646,6 +1646,54 @@ func TestHandleResultKeepsLiveAssistantUsage(t *testing.T) {
 	}
 }
 
+// bufWriteCloser lets a bytes.Buffer stand in for the agent stdin pipe.
+type bufWriteCloser struct{ *bytes.Buffer }
+
+func (bufWriteCloser) Close() error { return nil }
+
+// TestSendMidTurnWritesPriority verifies that mid-turn messages carry the
+// top-level "priority":"next" field, while ordinary Send does not.
+func TestSendMidTurnWritesPriority(t *testing.T) {
+	var buf bytes.Buffer
+	cs := &claudeSession{stdin: bufWriteCloser{&buf}}
+	cs.alive.Store(true)
+
+	lastJSON := func() map[string]any {
+		dec := json.NewDecoder(bytes.NewReader(buf.Bytes()))
+		var last map[string]any
+		for {
+			var m map[string]any
+			if err := dec.Decode(&m); err != nil {
+				break
+			}
+			last = m
+		}
+		if last == nil {
+			t.Fatalf("no JSON payload written: %q", buf.String())
+		}
+		return last
+	}
+
+	if err := cs.SendMidTurn("追加一句", "m1", nil, nil); err != nil {
+		t.Fatalf("SendMidTurn: %v", err)
+	}
+	payload := lastJSON()
+	if payload["priority"] != "next" {
+		t.Errorf("priority = %v, want %q", payload["priority"], "next")
+	}
+	if payload["type"] != "user" {
+		t.Errorf("type = %v, want user", payload["type"])
+	}
+
+	buf.Reset()
+	if err := cs.Send("普通消息", "m2", nil, nil); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	payload = lastJSON()
+	if _, ok := payload["priority"]; ok {
+		t.Errorf("Send must not carry priority, got %v", payload["priority"])
+	}
+}
 func TestHandleControlRequest_HookAskSurvivesBypass(t *testing.T) {
 	for _, mode := range []string{"bypassPermissions", "acceptEdits", "dontAsk"} {
 		t.Run(mode, func(t *testing.T) {

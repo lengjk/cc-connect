@@ -3,10 +3,10 @@ MODULE     := github.com/chenhg5/cc-connect
 CMD        := ./cmd/cc-connect
 DIST       := dist
 
-# Derive the build version from the checked-out Git state.
-GIT_VERSION := $(if $(wildcard .git),$(shell git describe --tags --always --dirty))
-VERSION     := $(if $(strip $(GIT_VERSION)),$(GIT_VERSION),dev)
-COMMIT      := $(if $(wildcard .git),$(shell git rev-parse --short HEAD),none)
+# Pin the local build version so the npm wrapper does not reinstall the
+# published release over the self-built binary (see chore/version-v151).
+VERSION    := v151.0.0
+COMMIT     := $(if $(wildcard .git),$(shell git rev-parse --short HEAD),none)
 BUILD_TIME := $(shell date -u '+%Y-%m-%dT%H:%M:%SZ')
 
 LDFLAGS := -s -w \

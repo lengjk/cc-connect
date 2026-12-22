@@ -244,6 +244,55 @@ var topLevelCommandHandlers = map[string]func([]string){
 	"web":       runWeb,
 }
 
+// resolveMidTurnAppend returns the effective mid-turn append setting. A
+// project-level value overrides the process-wide default; when neither is set
+// the feature stays off.
+func resolveMidTurnAppend(proj *config.ProjectConfig, global *bool) bool {
+	if proj != nil && proj.MidTurnAppend != nil {
+		return *proj.MidTurnAppend
+	}
+	if global != nil {
+		return *global
+	}
+	return false
+}
+
+// resolveMidTurnAppendNotify returns the effective ack setting. A project-level
+// value overrides the process-wide default; nil means notify.
+func resolveMidTurnAppendNotify(proj *config.ProjectConfig, global *bool) *bool {
+	if proj != nil && proj.MidTurnAppendNotify != nil {
+		return proj.MidTurnAppendNotify
+	}
+	return global
+}
+
+// resolveDropEmptyMessages returns the effective drop-empty-messages setting.
+// A project-level value overrides the process-wide default; nil means drop.
+func resolveDropEmptyMessages(proj *config.ProjectConfig, global *bool) *bool {
+	if proj != nil && proj.DropEmptyMessages != nil {
+		return proj.DropEmptyMessages
+	}
+	return global
+}
+
+// resolveEmptyMessagePlaceholder returns the effective placeholder text and
+// file path. Project-level settings take precedence as a pair, so a project
+// that sets inline text is not overridden by a global file: project file >
+// project inline text > global file > global inline text.
+func resolveEmptyMessagePlaceholder(proj *config.ProjectConfig, cfg *config.Config) (text, file string) {
+	if proj != nil {
+		if f := strings.TrimSpace(proj.EmptyMessagePlaceholderFile); f != "" {
+			return "", f
+		}
+		if t := strings.TrimSpace(proj.EmptyMessagePlaceholder); t != "" {
+			return proj.EmptyMessagePlaceholder, ""
+		}
+	}
+	if cfg == nil {
+		return "", ""
+	}
+	return cfg.EmptyMessagePlaceholder, cfg.EmptyMessagePlaceholderFile
+}
 func main() {
 	// Agy hooks require stdout to contain only the final JSON decision. Handle
 	// this internal command before update checks, logging, or normal CLI setup.
@@ -799,6 +848,13 @@ func main() {
 		applyHistoryBootstrapConfig(&proj, engine)
 		resetIdle, defaulted := resolveResetOnIdle(proj.ResetOnIdleMins)
 		engine.SetResetOnIdle(resetIdle)
+		engine.SetResetOnIdleNotify(proj.ResetOnIdleNotify)
+		engine.SetMidTurnAppend(resolveMidTurnAppend(&proj, cfg.MidTurnAppend))
+		engine.SetMidTurnAppendNotify(resolveMidTurnAppendNotify(&proj, cfg.MidTurnAppendNotify))
+		engine.SetDropEmptyMessages(resolveDropEmptyMessages(&proj, cfg.DropEmptyMessages))
+		placeholderText, placeholderFile := resolveEmptyMessagePlaceholder(&proj, cfg)
+		engine.SetEmptyMessagePlaceholder(placeholderText)
+		engine.SetEmptyMessagePlaceholderFile(placeholderFile)
 		engine.SetModelScope(proj.ModelScope)
 		engine.SetAutoNameSessions(proj.AutoNameSessions)
 		if defaulted {
@@ -1996,6 +2052,12 @@ func reloadConfig(configPath, projName string, engine *core.Engine) (*core.Confi
 	applyHistoryBootstrapConfig(proj, engine)
 	resetIdle, defaulted := resolveResetOnIdle(proj.ResetOnIdleMins)
 	engine.SetResetOnIdle(resetIdle)
+	engine.SetMidTurnAppend(resolveMidTurnAppend(proj, cfg.MidTurnAppend))
+	engine.SetMidTurnAppendNotify(resolveMidTurnAppendNotify(proj, cfg.MidTurnAppendNotify))
+	engine.SetDropEmptyMessages(resolveDropEmptyMessages(proj, cfg.DropEmptyMessages))
+	placeholderText, placeholderFile := resolveEmptyMessagePlaceholder(proj, cfg)
+	engine.SetEmptyMessagePlaceholder(placeholderText)
+	engine.SetEmptyMessagePlaceholderFile(placeholderFile)
 	engine.SetModelScope(proj.ModelScope)
 	engine.SetAutoNameSessions(proj.AutoNameSessions)
 	if defaulted {

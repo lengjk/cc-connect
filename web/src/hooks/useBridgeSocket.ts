@@ -9,6 +9,7 @@ export type BridgeIncoming =
   | { type: 'buttons'; session_key: string; reply_ctx: string; content: string; buttons: { text: string; data: string }[][] }
   | { type: 'typing_start'; session_key: string }
   | { type: 'typing_stop'; session_key: string }
+  | { type: 'user'; session_key: string; msg_id?: string; user_id?: string; user_name?: string; content: string; timestamp?: string }
   | { type: 'preview_start'; ref_id: string; session_key: string; reply_ctx: string; content: string }
   | { type: 'update_message'; session_key: string; preview_handle: string; content: string }
   | { type: 'delete_message'; session_key: string; preview_handle: string }

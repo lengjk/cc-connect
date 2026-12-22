@@ -527,6 +527,16 @@ type AgentSession interface {
 	Close() error
 }
 
+// MidTurnSender is implemented by agent sessions that can accept a user
+// message while a turn is still running. Agents decide where the message
+// lands: Claude Code injects it at the next tool boundary within the same turn
+// instead of waiting for the turn to finish.
+//
+// Sessions that do not implement it keep the queue-until-next-turn behaviour.
+type MidTurnSender interface {
+	SendMidTurn(prompt string, messageID string, images []ImageAttachment, files []FileAttachment) error
+}
+
 // SessionLatestTurnReverter removes the latest user turn from the agent-side
 // session so a replacement can be submitted without duplicating context.
 //
@@ -1007,6 +1017,24 @@ const (
 // updating the visual status of a preview card header.
 type PreviewStatusUpdater interface {
 	SetPreviewStatus(previewHandle any, status CardStatus)
+}
+
+// UserMessageEvent mirrors an inbound user message to connected UI clients so
+// they can show it without reloading session history.
+type UserMessageEvent struct {
+	SessionKey     string
+	MessageID      string
+	UserID         string
+	UserName       string
+	Content        string
+	OriginPlatform string
+	Timestamp      time.Time
+}
+
+// UserMessageBroadcaster is implemented by platforms that push inbound user
+// messages to connected UI clients (currently the web bridge).
+type UserMessageBroadcaster interface {
+	BroadcastUserMessage(UserMessageEvent)
 }
 
 // WarmStandbyStats summarizes an agent's per-agent warm-standby process pool.

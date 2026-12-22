@@ -477,11 +477,28 @@ type Engine struct {
 	agentSessionIdleTimeoutNanos atomic.Int64
 	agentSessionIdleSeq          atomic.Uint64
 	maxQueuedMessages            int
-	backgroundLimit              atomic.Int64
-	backgroundRejections         atomic.Uint64
-	dirHistory                   *DirHistory
-	baseWorkDir                  string
-	projectState                 *ProjectStateStore
+	// midTurnAppend injects a same-sender message into the running turn
+	// (agent sessions implementing MidTurnSender) instead of queueing it
+	// until the turn ends. Off by default; requires a CLI that understands
+	// the "priority" field on user messages.
+	midTurnAppend bool
+	// midTurnAppendNotify controls the ack message after a successful append.
+	// nil means notify (default); an explicit false silences it.
+	midTurnAppendNotify *bool
+	// dropEmptyMessages discards messages with no text and no attachments
+	// (e.g. a bare @ mention). nil means drop (default); an explicit false
+	// replaces them with a placeholder prompt.
+	dropEmptyMessages *bool
+	// emptyMessagePlaceholder is the inline prompt used when
+	// dropEmptyMessages is false. emptyMessagePlaceholderFile, when set,
+	// takes precedence and is read on each use so edits apply live.
+	emptyMessagePlaceholder     string
+	emptyMessagePlaceholderFile string
+	backgroundLimit             atomic.Int64
+	backgroundRejections        atomic.Uint64
+	dirHistory                  *DirHistory
+	baseWorkDir                 string
+	projectState                *ProjectStateStore
 
 	// Cross-crash ownership ledger & transient scope coordinator (opt-in).
 	coordMu                 sync.Mutex
@@ -513,6 +530,9 @@ type Engine struct {
 	// processInteractiveEvents.
 	autoCompressAllowHeuristic bool
 	resetOnIdle                time.Duration
+	// resetOnIdleNotify controls the "auto-reset after idle" chat notice.
+	// nil means notify (default); a non-nil false silences the notice.
+	resetOnIdleNotify *bool
 	// autoNameSessions names new sessions after the chat/sender identity of
 	// their first message (config: auto_name_sessions). It is atomic because a
 	// config reload sets it while sessions read it in processMessage.
@@ -1360,6 +1380,16 @@ func (e *Engine) SetResetOnIdle(d time.Duration) {
 	e.resetOnIdle = d
 }
 
+// SetResetOnIdleNotify controls whether the auto-reset notice is sent to the
+// chat. nil (the default) notifies; an explicit false silences it.
+func (e *Engine) SetResetOnIdleNotify(notify *bool) {
+	e.resetOnIdleNotify = notify
+}
+
+func (e *Engine) resetOnIdleNotifies() bool {
+	return e.resetOnIdleNotify == nil || *e.resetOnIdleNotify
+}
+
 // SetAgentSessionIdleTimeout 配置单轮正常结束后的 live agent 空闲关闭时间。
 // 小于等于 0 表示禁用。
 func (e *Engine) SetAgentSessionIdleTimeout(d time.Duration) {
@@ -1873,6 +1903,92 @@ func (e *Engine) SetMaxQueuedMessages(n int) {
 	if n > 0 {
 		e.maxQueuedMessages = n
 	}
+}
+
+// SetMidTurnAppend enables or disables appending a message from the same
+// sender into the running turn. When disabled (default), messages that
+// arrive while a session is busy are queued until the turn ends.
+func (e *Engine) SetMidTurnAppend(enabled bool) {
+	e.midTurnAppend = enabled
+}
+
+// SetMidTurnAppendNotify controls whether appending a message to the running
+// turn sends an acknowledgment. nil (the default) notifies; an explicit false
+// silences it.
+func (e *Engine) SetMidTurnAppendNotify(notify *bool) {
+	e.midTurnAppendNotify = notify
+}
+
+func (e *Engine) midTurnAppendNotifies() bool {
+	return e.midTurnAppendNotify == nil || *e.midTurnAppendNotify
+}
+
+// SetDropEmptyMessages controls whether messages with no text and no
+// attachments are dropped. nil (the default) drops them; an explicit false
+// keeps the turn alive with a placeholder prompt.
+func (e *Engine) SetDropEmptyMessages(drop *bool) {
+	e.dropEmptyMessages = drop
+}
+
+func (e *Engine) dropsEmptyMessages() bool {
+	return e.dropEmptyMessages == nil || *e.dropEmptyMessages
+}
+
+// SetEmptyMessagePlaceholder overrides the prompt substituted for an empty
+// message. An empty string means no text is added.
+func (e *Engine) SetEmptyMessagePlaceholder(text string) {
+	e.emptyMessagePlaceholder = text
+}
+
+// SetEmptyMessagePlaceholderFile points at a file whose contents replace the
+// placeholder prompt. The file is re-read on every use so edits apply without
+// a restart.
+func (e *Engine) SetEmptyMessagePlaceholderFile(path string) {
+	e.emptyMessagePlaceholderFile = path
+}
+
+// emptyPlaceholderText returns the configured placeholder prompt, preferring
+// the file over the inline text. The text supports {{channel}}, {{session_key}},
+// {{user_id}}, {{user_name}}, {{chat_name}} and {{platform}}, which are filled
+// from the message that triggered the empty turn.
+func (e *Engine) emptyPlaceholderText(msg *Message) string {
+	text := ""
+	if path := strings.TrimSpace(e.emptyMessagePlaceholderFile); path != "" {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			slog.Warn("empty-message placeholder file unreadable", "path", path, "error", err)
+		} else {
+			text = strings.TrimSpace(string(data))
+		}
+	}
+	if text == "" {
+		text = strings.TrimSpace(e.emptyMessagePlaceholder)
+	}
+	if text == "" || msg == nil {
+		return text
+	}
+	return strings.NewReplacer(
+		"{{channel}}", msg.ChannelKey,
+		"{{session_key}}", msg.SessionKey,
+		"{{user_id}}", msg.UserID,
+		"{{user_name}}", msg.UserName,
+		"{{chat_name}}", msg.ChatName,
+		"{{platform}}", msg.Platform,
+	).Replace(text)
+}
+
+// resolveMessageContent decides what to do with a message that has no text and
+// no attachments (e.g. a bare @ mention). It returns keep=false when such a
+// message should be dropped (the default), or a placeholder prompt when
+// drop_empty_messages is disabled so the turn still reaches the agent.
+func (e *Engine) resolveMessageContent(content string, msg *Message) (string, bool) {
+	if content != "" || msg.ExtraContent != "" || len(msg.Images) > 0 || len(msg.Files) > 0 || msg.Location != nil {
+		return content, true
+	}
+	if e.dropsEmptyMessages() {
+		return "", false
+	}
+	return e.emptyPlaceholderText(msg), true
 }
 
 // SetBackgroundConfig controls /bg and /fg. maxTasks caps concurrently running
@@ -3792,6 +3908,35 @@ func (e *Engine) startMessageRecallMonitor(sessionKey string) context.CancelFunc
 	return cancel
 }
 
+// saveHookImages writes the message's images to disk so hook handlers can
+// inspect them, returning their paths. Called only when a message.received
+// hook is configured; other attachment kinds are not persisted.
+func (e *Engine) saveHookImages(msg *Message) []HookAttachment {
+	if msg == nil || len(msg.Images) == 0 || e.dataDir == "" {
+		return nil
+	}
+	safeID := sanitizeAttachmentFileName(msg.MessageID)
+	if safeID == "" {
+		safeID = "unknown"
+	}
+	dir := filepath.Join(e.dataDir, "hook-attachments", safeID)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		slog.Warn("hooks: create attachment dir failed", "dir", dir, "error", err)
+		return nil
+	}
+	out := make([]HookAttachment, 0, len(msg.Images))
+	for i, img := range msg.Images {
+		name := fmt.Sprintf("img_%d%s", i+1, ExtFromMime(img.MimeType))
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, img.Data, 0o644); err != nil {
+			slog.Warn("hooks: save image failed", "path", path, "error", err)
+			continue
+		}
+		out = append(out, HookAttachment{Kind: "image", Name: name, Path: path})
+	}
+	return out
+}
+
 func (e *Engine) handleMessage(p Platform, msg *Message) {
 	if msg.Recalled {
 		e.handleMessageRecall(p, msg)
@@ -3873,7 +4018,7 @@ func (e *Engine) handleMessage(p Platform, msg *Message) {
 		)
 	}
 
-	e.hooks.Emit(HookEvent{
+	receivedEvent := HookEvent{
 		Event:      HookEventMessageReceived,
 		SessionKey: msg.SessionKey,
 		Platform:   msg.Platform,
@@ -3883,7 +4028,11 @@ func (e *Engine) handleMessage(p Platform, msg *Message) {
 		// Not yet merged into Content (below): a reply that only
 		// mentions the bot carries its whole request here.
 		ExtraContent: msg.ExtraContent,
-	})
+	}
+	if e.hooks.Has(HookEventMessageReceived) {
+		receivedEvent.Attachments = e.saveHookImages(msg)
+	}
+	e.hooks.Emit(receivedEvent)
 	e.processMessage(p, msg)
 }
 
@@ -3924,11 +4073,11 @@ func (e *Engine) processMessage(p Platform, msg *Message) {
 		// Continue processing with the platform-provided text content
 	}
 
-	content := strings.TrimSpace(msg.Content)
+	content, keep := e.resolveMessageContent(strings.TrimSpace(msg.Content), msg)
 	// A claimed STT continuation is a prompt. Command and control flows can
 	// send directly to an agent before the receipt's final handoff check.
 	strictVoicePrompt := msg.committedVoiceReceipt != nil
-	if content == "" && msg.ExtraContent == "" && len(msg.Images) == 0 && len(msg.Files) == 0 && msg.Location == nil {
+	if !keep {
 		return
 	}
 
@@ -4564,10 +4713,11 @@ func (e *Engine) maybeAutoResetSessionOnIdle(p Platform, msg *Message, sessions 
 	hasAgent := hasState && state != nil && state.agentSession != nil && state.agentSession.Alive()
 	e.interactiveMu.Unlock()
 
-	if hasAgent {
+	if hasAgent && e.resetOnIdleNotifies() {
 		// Notify the user before the potentially long close. The close
 		// returns as soon as the process exits (usually seconds), but
-		// Stop hooks can take up to 120s.
+		// Stop hooks can take up to 120s. Suppressed together with the
+		// auto-reset notice when reset_on_idle_notify = false.
 		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgSessionClosingGraceful))
 	}
 
@@ -4588,7 +4738,9 @@ func (e *Engine) maybeAutoResetSessionOnIdle(p Platform, msg *Message, sessions 
 	e.cleanupInteractiveState(interactiveKey)
 	session.UnlockWithoutUpdate(lockGen)
 
-	e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgSessionAutoResetIdle, int(e.resetOnIdle/time.Minute)))
+	if e.resetOnIdleNotifies() {
+		e.reply(p, msg.ReplyCtx, e.i18n.Tf(MsgSessionAutoResetIdle, int(e.resetOnIdle/time.Minute)))
+	}
 	return newSession, newGen
 }
 
@@ -4608,7 +4760,79 @@ func (e *Engine) queueBusySessionMessage(p Platform, msg *Message, interactiveKe
 }
 
 func (e *Engine) queueMessageForBusySessionWithNotice(p Platform, msg *Message, key string, notice MsgKey) bool {
-	return e.enqueueBusyInput(p, msg, key, false, notice, nil, nil)
+	_, sessions := e.sessionContextForKey(msg.SessionKey)
+	return e.enqueueBusyInput(p, msg, key, false, notice, nil, sessions)
+}
+
+// appendToRunningTurnLocked hands msg to the running agent turn when every
+// precondition holds: the feature is enabled, the agent session supports
+// mid-turn sends, the message is a plain prompt (not a slash command), and it
+// comes from the same sender that started the turn. state.mu must be held.
+// Returns true when the message was delivered and must not be queued.
+func (e *Engine) appendToRunningTurnLocked(state *interactiveState, p Platform, msg *Message, sessions *SessionManager) bool {
+	if !e.midTurnAppend || state.agentSession == nil {
+		return false
+	}
+	sender, ok := state.agentSession.(MidTurnSender)
+	if !ok {
+		return false
+	}
+	// Another member's message must never be folded into this turn: the reply
+	// would go to the current turn's reply context, not to them.
+	if state.currentActorID == "" || msg.UserID != state.currentActorID {
+		return false
+	}
+	if strings.HasPrefix(strings.TrimSpace(msg.Content), "/") {
+		return false
+	}
+	prompt := e.buildSenderPromptWithMsgID(msg.Content, msg.UserID, msg.UserName, msg.Platform, msg.SessionKey, msg.ChannelKey, msg.MessageID, msg.sentAtForPrompt())
+	if err := sender.SendMidTurn(prompt, msg.MessageID, msg.Images, msg.Files); err != nil {
+		slog.Warn("midturn append failed; falling back to queue",
+			"session", msg.SessionKey,
+			"msg_id", msg.MessageID,
+			"error", err,
+		)
+		return false
+	}
+	// The agent received this message, so /history and the web session view
+	// must see it too. This path used to bypass AddHistory entirely.
+	if state.busySession != nil {
+		state.busySession.AddHistory("user", msg.Content)
+		if sessions != nil {
+			sessions.Save()
+		}
+		state.busySession.TouchUserActivity()
+	}
+	e.broadcastUserMessage(UserMessageEvent{
+		SessionKey:     msg.SessionKey,
+		MessageID:      msg.MessageID,
+		UserID:         msg.UserID,
+		UserName:       msg.UserName,
+		Content:        msg.Content,
+		OriginPlatform: msg.Platform,
+		Timestamp:      time.Now(),
+	})
+	runMessageAccepted(msg)
+	slog.Info("message appended to running turn",
+		"session", msg.SessionKey,
+		"user", msg.UserName,
+		"msg_id", msg.MessageID,
+	)
+	if e.midTurnAppendNotifies() {
+		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgMidTurnAppended))
+	}
+	return true
+}
+
+// broadcastUserMessage mirrors an inbound message to UI clients. The bridge
+// itself skips messages that came from one of its own adapters, so a web client
+// does not render a second copy of what it already echoed optimistically.
+func (e *Engine) broadcastUserMessage(ev UserMessageEvent) {
+	for _, p := range e.platforms {
+		if b, ok := p.(UserMessageBroadcaster); ok {
+			b.BroadcastUserMessage(ev)
+		}
+	}
 }
 
 // ensureInteractiveStateForQueueing creates a placeholder interactiveState
@@ -5747,7 +5971,7 @@ func (e *Engine) processInteractiveMessageWith(p Platform, msg *Message, session
 	state.steerHandoff = true
 	state.mu.Unlock()
 
-	promptContent := e.buildSenderPrompt(msg.Content, msg.UserID, msg.UserName, msg.Platform, msg.SessionKey, msg.ChannelKey, msg.sentAtForPrompt())
+	promptContent := e.buildSenderPromptWithMsgID(msg.Content, msg.UserID, msg.UserName, msg.Platform, msg.SessionKey, msg.ChannelKey, msg.MessageID, msg.sentAtForPrompt())
 	promptContent, bootstrapHistory := e.historyBootstrapPrompt(session, agent.Name(), promptContent)
 
 	sendStart := time.Now()
@@ -9621,7 +9845,7 @@ func (e *Engine) processInteractiveEvents(state *interactiveState, session *Sess
 
 				queuedPrompt := queued.content
 				if !synthetic {
-					queuedPrompt = e.buildSenderPrompt(queued.content, queued.userID, queued.userName, queued.msgPlatform, queued.msgSessionKey, queued.channelKey, queued.sentAtMs)
+					queuedPrompt = e.buildSenderPromptWithMsgID(queued.content, queued.userID, queued.userName, queued.msgPlatform, queued.msgSessionKey, queued.channelKey, queued.messageID, queued.sentAtMs)
 				}
 
 				state.mu.Lock()
@@ -10123,7 +10347,7 @@ func (e *Engine) drainPendingMessages(state *interactiveState, session *Session,
 			return false
 		}
 		e.i18n.DetectAndSet(queued.content)
-		prompt := e.buildSenderPrompt(queued.content, queued.userID, queued.userName, queued.msgPlatform, queued.msgSessionKey, queued.channelKey, queued.sentAtMs)
+		prompt := e.buildSenderPromptWithMsgID(queued.content, queued.userID, queued.userName, queued.msgPlatform, queued.msgSessionKey, queued.channelKey, queued.messageID, queued.sentAtMs)
 
 		state.mu.Lock()
 		as := state.agentSession // capture under lock to avoid race with cleanup (mirrors #1436)
@@ -11052,6 +11276,7 @@ func matchPrefix(prefix string, candidates []struct {
 // from slash messages (skills, custom or unknown commands) that still reach
 // the agent.
 func IsBuiltinCommand(text string) bool {
+	text = strings.TrimSpace(text)
 	if !strings.HasPrefix(text, "/") {
 		return false
 	}
@@ -15810,15 +16035,15 @@ func (e *Engine) cmdStop(p Platform, msg *Message) {
 				return
 			}
 		}
-			if sideStopped {
-				e.reply(p, msg.ReplyCtx, e.i18n.T(MsgExecutionStopped))
+		if sideStopped {
+			e.reply(p, msg.ReplyCtx, e.i18n.T(MsgExecutionStopped))
+			return
+		}
+		if platform, chatID, err := parseSessionKeyParts(msg.SessionKey); err == nil {
+			if n := e.stopRelayTurns(platform, chatID); n > 0 {
+				e.reply(p, msg.ReplyCtx, e.i18n.T(MsgRelayExecutionStopped))
 				return
 			}
-			if platform, chatID, err := parseSessionKeyParts(msg.SessionKey); err == nil {
-				if n := e.stopRelayTurns(platform, chatID); n > 0 {
-					e.reply(p, msg.ReplyCtx, e.i18n.T(MsgRelayExecutionStopped))
-					return
-				}
 		}
 		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgNoExecution))
 		return
@@ -22948,6 +23173,14 @@ func (e *Engine) cmdBindSetup(p Platform, msg *Message) {
 // it is included as sender_name so the agent can identify who sent the message
 // by display name (useful in shared channel sessions with multiple users).
 func (e *Engine) buildSenderPrompt(content, userID, userName, platform, sessionKey, channelKey string, sentAtMs int64) string {
+	return e.buildSenderPromptWithMsgID(content, userID, userName, platform, sessionKey, channelKey, "", sentAtMs)
+}
+
+// buildSenderPromptWithMsgID is buildSenderPrompt plus the platform message ID
+// of the inbound message. Some platforms omit parts of a quoted message from
+// the callback (DingTalk drops repliedMsg when the quoted message is richText),
+// so the agent needs the current message's own ID to look the quote up again.
+func (e *Engine) buildSenderPromptWithMsgID(content, userID, userName, platform, sessionKey, channelKey, msgID string, sentAtMs int64) string {
 	if !e.injectSender || userID == "" {
 		return content
 	}
@@ -22955,15 +23188,22 @@ func (e *Engine) buildSenderPrompt(content, userID, userName, platform, sessionK
 	if chatID == "" {
 		chatID = extractChannelID(sessionKey)
 	}
+	// Keep the header single-line and bracket-balanced; platform IDs are
+	// otherwise opaque (DingTalk IDs contain +, / and =).
+	safeMsgID := strings.NewReplacer("\n", "", "\r", "", "]", "").Replace(msgID)
+	msgIDPart := ""
+	if safeMsgID != "" {
+		msgIDPart = " msg_id=" + safeMsgID
+	}
 	sentAt := ""
 	if cfg := e.sentAtCfg.Load(); cfg != nil && cfg.enabled && sentAtMs > 0 {
 		sentAt = fmt.Sprintf(" sent_at=\"%s\"", formatSentAt(sentAtMs, cfg.loc))
 	}
 	if userName != "" {
 		safeName := strings.NewReplacer(`"`, `'`, "\n", " ", "\r", "").Replace(userName)
-		return fmt.Sprintf("[cc-connect sender_id=%s sender_name=\"%s\" platform=%s chat_id=%s%s]\n%s", userID, safeName, platform, chatID, sentAt, content)
+		return fmt.Sprintf("[cc-connect sender_id=%s sender_name=\"%s\" platform=%s chat_id=%s%s%s]\n%s", userID, safeName, platform, chatID, msgIDPart, sentAt, content)
 	}
-	return fmt.Sprintf("[cc-connect sender_id=%s platform=%s chat_id=%s%s]\n%s", userID, platform, chatID, sentAt, content)
+	return fmt.Sprintf("[cc-connect sender_id=%s platform=%s chat_id=%s%s%s]\n%s", userID, platform, chatID, msgIDPart, sentAt, content)
 }
 
 // formatSentAt renders a platform send time (Unix ms) in loc (nil means the

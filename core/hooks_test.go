@@ -21,11 +21,11 @@ func boolPtr(v bool) *bool { return &v }
 func TestNewHookManager_ValidatesConfig(t *testing.T) {
 	hooks := []HookConfig{
 		{Event: "message.received", Type: "command", Command: "echo ok"},
-		{Event: "", Type: "command", Command: "echo bad"},         // missing event
-		{Event: "error", Type: "http", URL: ""},                   // missing url
-		{Event: "error", Type: "http", URL: "ftp://bad"},          // bad url scheme
-		{Event: "error", Type: "unknown", Command: "echo"},        // bad type
-		{Event: "error", Type: "command", Command: ""},            // missing command
+		{Event: "", Type: "command", Command: "echo bad"},  // missing event
+		{Event: "error", Type: "http", URL: ""},            // missing url
+		{Event: "error", Type: "http", URL: "ftp://bad"},   // bad url scheme
+		{Event: "error", Type: "unknown", Command: "echo"}, // bad type
+		{Event: "error", Type: "command", Command: ""},     // missing command
 		{Event: "message.sent", Type: "http", URL: "http://ok.com"},
 	}
 	hm := NewHookManager("test", hooks, "sh", "-c", "")
@@ -534,6 +534,63 @@ func TestEmit_TimestampAutoFilled(t *testing.T) {
 
 	if receivedTime.Before(before) {
 		t.Errorf("expected auto-filled timestamp >= %v, got %v", before, receivedTime)
+	}
+}
+
+func TestHookManagerHas(t *testing.T) {
+	hm := NewHookManager("p", []HookConfig{
+		{Event: "message.received", Type: "command", Command: "echo"},
+	}, "sh", "-c", "")
+	if !hm.Has(HookEventMessageReceived) {
+		t.Error("Has(message.received) = false, want true")
+	}
+	if hm.Has(HookEventMessageSent) {
+		t.Error("Has(message.sent) = true, want false")
+	}
+
+	wild := NewHookManager("p", []HookConfig{
+		{Event: "*", Type: "command", Command: "echo"},
+	}, "sh", "-c", "")
+	if !wild.Has(HookEventMessageSent) {
+		t.Error("wildcard hook should match every event")
+	}
+
+	var nilHM *HookManager
+	if nilHM.Has(HookEventMessageReceived) {
+		t.Error("nil HookManager must report false")
+	}
+}
+
+func TestEventToEnv_Attachments(t *testing.T) {
+	env := eventToEnv(HookEvent{
+		Event: HookEventMessageReceived,
+		Attachments: []HookAttachment{
+			{Kind: "image", Name: "img_1.png", Path: `C:\tmp\hook\img_1.png`},
+		},
+	})
+
+	var raw string
+	for _, kv := range env {
+		if strings.HasPrefix(kv, "CC_HOOK_ATTACHMENTS=") {
+			raw = strings.TrimPrefix(kv, "CC_HOOK_ATTACHMENTS=")
+		}
+	}
+	if raw == "" {
+		t.Fatal("CC_HOOK_ATTACHMENTS missing")
+	}
+	var got []HookAttachment
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatalf("attachments env is not valid JSON: %v", err)
+	}
+	if len(got) != 1 || got[0].Kind != "image" || got[0].Path == "" {
+		t.Errorf("attachments = %+v", got)
+	}
+
+	// No attachments -> no env var.
+	for _, kv := range eventToEnv(HookEvent{Event: HookEventMessageReceived}) {
+		if strings.HasPrefix(kv, "CC_HOOK_ATTACHMENTS=") {
+			t.Error("CC_HOOK_ATTACHMENTS must be omitted when empty")
+		}
 	}
 }
 

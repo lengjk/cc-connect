@@ -1587,6 +1587,18 @@ func (cs *claudeSession) handleControlRequest(raw map[string]any) {
 // Files are saved to local temp files and referenced in the text prompt
 // so Claude Code can read them with its built-in tools.
 func (cs *claudeSession) Send(prompt string, messageID string, images []core.ImageAttachment, files []core.FileAttachment) error {
+	return cs.send(prompt, messageID, images, files, "")
+}
+
+// SendMidTurn writes a user message that Claude Code should read inside the
+// running turn (at the next tool boundary) instead of deferring it until the
+// turn ends. The CLI understands the top-level "priority" field on the user
+// message; "next" means inject at the next tool boundary.
+func (cs *claudeSession) SendMidTurn(prompt string, messageID string, images []core.ImageAttachment, files []core.FileAttachment) error {
+	return cs.send(prompt, messageID, images, files, "next")
+}
+
+func (cs *claudeSession) send(prompt string, messageID string, images []core.ImageAttachment, files []core.FileAttachment, priority string) error {
 	if !cs.alive.Load() {
 		return fmt.Errorf("session process is not running")
 	}
@@ -1596,10 +1608,14 @@ func (cs *claudeSession) Send(prompt string, messageID string, images []core.Ima
 	cs.requestAppliedSettings()
 
 	if len(images) == 0 && len(files) == 0 {
-		return cs.writeJSON(map[string]any{
+		payload := map[string]any{
 			"type":    "user",
 			"message": map[string]any{"role": "user", "content": prompt},
-		})
+		}
+		if priority != "" {
+			payload["priority"] = priority
+		}
+		return cs.writeJSON(payload)
 	}
 
 	attachDir := filepath.Join(cs.workDir, ".cc-connect", "attachments")
@@ -1654,10 +1670,14 @@ func (cs *claudeSession) Send(prompt string, messageID string, images []core.Ima
 	}
 	parts = append(parts, map[string]any{"type": "text", "text": textPart})
 
-	return cs.writeJSON(map[string]any{
+	payload := map[string]any{
 		"type":    "user",
 		"message": map[string]any{"role": "user", "content": parts},
-	})
+	}
+	if priority != "" {
+		payload["priority"] = priority
+	}
+	return cs.writeJSON(payload)
 }
 
 // RespondPermission writes a control_response to the Claude process stdin.
