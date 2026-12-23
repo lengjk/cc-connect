@@ -734,29 +734,23 @@ func TestResolveMidTurnAppend(t *testing.T) {
 	}
 }
 
-func TestResolveMidTurnAppendNotify(t *testing.T) {
-	tr, fa := true, false
+func TestResolveMidTurnAppendNotice(t *testing.T) {
 	cases := []struct {
 		name   string
-		proj   *bool
-		global *bool
-		want   *bool
+		proj   string
+		global string
+		want   string
 	}{
-		{"nothing set means notify", nil, nil, nil},
-		{"global off", nil, &fa, &fa},
-		{"global on", nil, &tr, &tr},
-		{"project off overrides global on", &fa, &tr, &fa},
-		{"project on overrides global off", &tr, &fa, &tr},
+		{"neither set", "", "", ""},
+		{"global only", "", "✍️ 收到补充", "✍️ 收到补充"},
+		{"project overrides global", "📝 记下了", "✍️ 收到补充", "📝 记下了"},
+		{"blank project falls back to global", "  ", "✍️ 收到补充", "✍️ 收到补充"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			proj := &config.ProjectConfig{MidTurnAppendNotify: tc.proj}
-			got := resolveMidTurnAppendNotify(proj, tc.global)
-			if (got == nil) != (tc.want == nil) {
-				t.Fatalf("resolveMidTurnAppendNotify() = %v, want %v", got, tc.want)
-			}
-			if got != nil && *got != *tc.want {
-				t.Errorf("resolveMidTurnAppendNotify() = %v, want %v", *got, *tc.want)
+			proj := &config.ProjectConfig{MidTurnAppendNotice: tc.proj}
+			if got := resolveMidTurnAppendNotice(proj, tc.global); got != tc.want {
+				t.Fatalf("resolveMidTurnAppendNotice() = %q, want %q", got, tc.want)
 			}
 		})
 	}

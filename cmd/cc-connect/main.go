@@ -257,13 +257,14 @@ func resolveMidTurnAppend(proj *config.ProjectConfig, global *bool) bool {
 	return false
 }
 
-// resolveMidTurnAppendNotify returns the effective ack setting. A project-level
-// value overrides the process-wide default; nil means notify.
-func resolveMidTurnAppendNotify(proj *config.ProjectConfig, global *bool) *bool {
-	if proj != nil && proj.MidTurnAppendNotify != nil {
-		return proj.MidTurnAppendNotify
+// resolveMidTurnAppendNotice returns the effective ack text. A non-empty
+// project-level value overrides the process-wide default; empty means no text
+// notice is sent.
+func resolveMidTurnAppendNotice(proj *config.ProjectConfig, global string) string {
+	if proj != nil && strings.TrimSpace(proj.MidTurnAppendNotice) != "" {
+		return strings.TrimSpace(proj.MidTurnAppendNotice)
 	}
-	return global
+	return strings.TrimSpace(global)
 }
 
 func main() {
@@ -822,7 +823,7 @@ func main() {
 		resetIdle, defaulted := resolveResetOnIdle(proj.ResetOnIdleMins)
 		engine.SetResetOnIdle(resetIdle)
 		engine.SetMidTurnAppend(resolveMidTurnAppend(&proj, cfg.MidTurnAppend))
-		engine.SetMidTurnAppendNotify(resolveMidTurnAppendNotify(&proj, cfg.MidTurnAppendNotify))
+		engine.SetMidTurnAppendNotice(resolveMidTurnAppendNotice(&proj, cfg.MidTurnAppendNotice))
 		engine.SetModelScope(proj.ModelScope)
 		engine.SetAutoNameSessions(proj.AutoNameSessions)
 		if defaulted {
@@ -2021,7 +2022,7 @@ func reloadConfig(configPath, projName string, engine *core.Engine) (*core.Confi
 	resetIdle, defaulted := resolveResetOnIdle(proj.ResetOnIdleMins)
 	engine.SetResetOnIdle(resetIdle)
 	engine.SetMidTurnAppend(resolveMidTurnAppend(proj, cfg.MidTurnAppend))
-	engine.SetMidTurnAppendNotify(resolveMidTurnAppendNotify(proj, cfg.MidTurnAppendNotify))
+	engine.SetMidTurnAppendNotice(resolveMidTurnAppendNotice(proj, cfg.MidTurnAppendNotice))
 	engine.SetModelScope(proj.ModelScope)
 	engine.SetAutoNameSessions(proj.AutoNameSessions)
 	if defaulted {

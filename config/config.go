@@ -144,9 +144,9 @@ type Config struct {
 	// of queueing it until the turn ends. A project-level value overrides this.
 	// Default false.
 	MidTurnAppend *bool `toml:"midturn_append,omitempty"`
-	// MidTurnAppendNotify is the process-wide default for the ack message sent
-	// after a mid-turn append. Default true; false silences it.
-	MidTurnAppendNotify *bool `toml:"midturn_append_notify,omitempty"`
+	// MidTurnAppendNotice is the ack text sent after a mid-turn append. Empty
+	// means no text notice is sent. A project-level value overrides this.
+	MidTurnAppendNotice string `toml:"midturn_append_notice,omitempty"`
 	// StopHookEvent selects the hook event emitted when /stop ends an agent
 	// turn. Accepted values:
 	//
@@ -606,9 +606,9 @@ type ProjectConfig struct {
 	// running turn instead of waiting for it to finish. Requires an agent that
 	// supports mid-turn sends (Claude Code does). Default false.
 	MidTurnAppend *bool `toml:"midturn_append,omitempty"`
-	// MidTurnAppendNotify controls the "appended to the running task" ack.
-	// Default true; false silences it for this project.
-	MidTurnAppendNotify *bool `toml:"midturn_append_notify,omitempty"`
+	// MidTurnAppendNotice is the ack text sent after a mid-turn append for this
+	// project. Empty means no text notice is sent.
+	MidTurnAppendNotice string `toml:"midturn_append_notice,omitempty"`
 	// ModelScope controls what `/model switch` changes. "global" (default,
 	// also used when empty) switches the agent's model for the current and
 	// all future sessions. "session" pins the model to the current session

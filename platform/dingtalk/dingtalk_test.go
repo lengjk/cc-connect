@@ -154,8 +154,8 @@ func TestNewConfiguresReactionEmoji(t *testing.T) {
 		t.Fatalf("New() error = %v", err)
 	}
 	p := plat.(*Platform)
-	if p.reactionEmoji != "🤔Thinking" {
-		t.Fatalf("default reactionEmoji = %q, want %q", p.reactionEmoji, "🤔Thinking")
+	if p.reactionEmoji != "💭思考中" {
+		t.Fatalf("default reactionEmoji = %q, want %q", p.reactionEmoji, "💭思考中")
 	}
 	if p.doneEmoji != "" {
 		t.Fatalf("default doneEmoji = %q, want empty", p.doneEmoji)
@@ -1078,6 +1078,61 @@ func TestStartTypingAndDoneReaction(t *testing.T) {
 	}
 	if rt.calls[2].path != "/v1.0/robot/emotion/reply" || rt.calls[2].body["emotionName"] != "🥳Done" {
 		t.Fatalf("done call = (%s, %v), want reply 🥳Done", rt.calls[2].path, rt.calls[2].body["emotionName"])
+	}
+}
+
+func TestStartAppendedReaction_EmptyLabelIsNoop(t *testing.T) {
+	rt := &fakeDingTalkEmotionRT{}
+	p := &Platform{
+		clientID:     "cid",
+		clientSecret: "secret",
+		robotCode:    "robot-code",
+		httpClient:   &http.Client{Transport: rt},
+	}
+	rc := replyContext{messageID: "msg-append", conversationId: "conv-1"}
+
+	stop := p.StartAppendedReaction(rc, "  ")
+	stop()
+	if len(rt.calls) != 0 {
+		t.Fatalf("HTTP emotion calls = %d, want 0", len(rt.calls))
+	}
+}
+
+func TestStartAppendedReaction(t *testing.T) {
+	rt := &fakeDingTalkEmotionRT{}
+	p := &Platform{
+		clientID:     "cid",
+		clientSecret: "secret",
+		robotCode:    "robot-code",
+		httpClient:   &http.Client{Transport: rt},
+	}
+	rc := replyContext{messageID: "msg-append", conversationId: "conv-1"}
+
+	stop := p.StartAppendedReaction(rc, "📝 记下啦")
+	if len(rt.calls) != 1 {
+		t.Fatalf("HTTP emotion calls = %d, want 1", len(rt.calls))
+	}
+	call := rt.calls[0]
+	if call.path != "/v1.0/robot/emotion/reply" {
+		t.Fatalf("path = %q, want /v1.0/robot/emotion/reply", call.path)
+	}
+	if call.body["openMsgId"] != "msg-append" {
+		t.Errorf("openMsgId = %v, want msg-append", call.body["openMsgId"])
+	}
+	if call.body["emotionName"] != "📝 记下啦" {
+		t.Errorf("emotionName = %v, want 📝 记下啦", call.body["emotionName"])
+	}
+
+	stop()
+	if len(rt.calls) != 2 {
+		t.Fatalf("HTTP emotion calls after stop = %d, want 2", len(rt.calls))
+	}
+	recall := rt.calls[1]
+	if recall.path != "/v1.0/robot/emotion/recall" {
+		t.Fatalf("recall path = %q, want /v1.0/robot/emotion/recall", recall.path)
+	}
+	if recall.body["openMsgId"] != "msg-append" || recall.body["emotionName"] != "📝 记下啦" {
+		t.Errorf("recall body = %#v, want msg-append with 📝 记下啦", recall.body)
 	}
 }
 

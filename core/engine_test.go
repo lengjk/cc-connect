@@ -19638,10 +19638,6 @@ func TestMidTurnAppend_SameSenderInjectsInsteadOfQueueing(t *testing.T) {
 	if queued != 0 {
 		t.Fatalf("pendingMessages = %d, want 0 (message was appended, not queued)", queued)
 	}
-
-	if sent := p.getSent(); len(sent) == 0 {
-		t.Error("expected an ack reply for the appended message")
-	}
 }
 
 func TestMidTurnAppend_RecordsAppendedMessageInHistory(t *testing.T) {
@@ -19789,12 +19785,10 @@ func TestMidTurnAppend_SlashCommandStillQueues(t *testing.T) {
 	}
 }
 
-func TestMidTurnAppend_NotifyDisabledSilencesAck(t *testing.T) {
+func TestMidTurnAppend_NoNoticeByDefault(t *testing.T) {
 	sess := newMidTurnTestSession("mt-5")
 	e := newMidTurnTestEngine(sess)
 	e.SetMidTurnAppend(true)
-	no := false
-	e.SetMidTurnAppendNotify(&no)
 	p := &stubPlatformEngine{n: "test"}
 	key := "test:midturn-nonotify"
 	state := sameSenderAppendState(e, key, sess, p, "u1")
@@ -19817,7 +19811,89 @@ func TestMidTurnAppend_NotifyDisabledSilencesAck(t *testing.T) {
 		t.Fatalf("pendingMessages = %d, want 0", queued)
 	}
 	if sent := p.getSent(); len(sent) != 0 {
-		t.Errorf("ack should be suppressed, got replies: %v", sent)
+		t.Errorf("no notice should be sent by default, got replies: %v", sent)
+	}
+}
+
+type appendedReactionPlatform struct {
+	stubPlatformEngine
+	reactions chan any
+	labels    chan string
+	recalled  chan struct{}
+}
+
+func (p *appendedReactionPlatform) StartAppendedReaction(replyCtx any, label string) func() {
+	p.reactions <- replyCtx
+	p.labels <- label
+	var once sync.Once
+	return func() { once.Do(func() { close(p.recalled) }) }
+}
+
+func TestMidTurnAppend_NoNoticeOrReactionByDefault(t *testing.T) {
+	sess := newMidTurnTestSession("mt-reaction")
+	e := newMidTurnTestEngine(sess)
+	e.SetMidTurnAppend(true)
+	p := &appendedReactionPlatform{
+		stubPlatformEngine: stubPlatformEngine{n: "dingtalk"},
+		reactions:          make(chan any, 1),
+		labels:             make(chan string, 1),
+		recalled:           make(chan struct{}),
+	}
+	key := "test:midturn-reaction"
+	sameSenderAppendState(e, key, sess, p, "u1")
+
+	msg := &Message{SessionKey: key, UserID: "u1", Content: "追加的消息", ReplyCtx: "ctx-append"}
+	if ok := e.queueMessageForBusySession(p, msg, key); !ok {
+		t.Fatal("expected the message to be handled")
+	}
+
+	select {
+	case got := <-p.reactions:
+		t.Fatalf("unexpected reaction %#v without a configured notice", got)
+	case <-time.After(50 * time.Millisecond):
+	}
+	if sent := p.getSent(); len(sent) != 0 {
+		t.Fatalf("sent = %v, want no notice by default", sent)
+	}
+}
+
+func TestMidTurnAppend_CustomNotice(t *testing.T) {
+	sess := newMidTurnTestSession("mt-notice")
+	e := newMidTurnTestEngine(sess)
+	e.SetMidTurnAppend(true)
+	e.SetMidTurnAppendNotice("✍️ 收到啦")
+	p := &appendedReactionPlatform{
+		stubPlatformEngine: stubPlatformEngine{n: "dingtalk"},
+		reactions:          make(chan any, 1),
+		labels:             make(chan string, 1),
+		recalled:           make(chan struct{}),
+	}
+	key := "test:midturn-notice"
+	state := sameSenderAppendState(e, key, sess, p, "u1")
+
+	msg := &Message{SessionKey: key, UserID: "u1", Content: "补充", ReplyCtx: "ctx-notice"}
+	if ok := e.queueMessageForBusySession(p, msg, key); !ok {
+		t.Fatal("expected the message to be handled")
+	}
+	if sent := p.getSent(); len(sent) != 1 || sent[0] != "✍️ 收到啦" {
+		t.Fatalf("sent = %v, want custom notice", sent)
+	}
+	select {
+	case got := <-p.reactions:
+		if got != "ctx-notice" {
+			t.Fatalf("reaction replyCtx = %#v, want ctx-notice", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("expected an appended reaction when a notice is configured")
+	}
+	if label := <-p.labels; label != "✍️ 收到啦" {
+		t.Fatalf("reaction label = %q, want custom notice", label)
+	}
+	state.stopTypingIndicator()
+	select {
+	case <-p.recalled:
+	case <-time.After(time.Second):
+		t.Fatal("expected the appended reaction to be recalled when the turn ends")
 	}
 }
 

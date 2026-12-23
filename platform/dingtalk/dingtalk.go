@@ -60,7 +60,7 @@ type repliedTextContent struct {
 const maxQuotedMessageRunes = 4000
 
 const (
-	defaultReactionEmoji        = "🤔Thinking"
+	defaultReactionEmoji        = "💭思考中"
 	customTextEmotionID         = "2659900"
 	customTextEmotionBackground = "im_bg_1"
 	cardTitleMaxRunes           = 20
@@ -1148,6 +1148,31 @@ func (p *Platform) AddDoneReaction(rctx any) {
 	defer cancel()
 	if err := p.sendEmotion(ctx, rc, p.doneEmoji, false); err != nil {
 		slog.Debug("dingtalk: add done emotion failed", "error", err)
+	}
+}
+
+// StartAppendedReaction marks a message that was appended to a running turn so
+// the sender can see it was folded into the current task. label is the
+// configured notice text. The returned stop function recalls the emotion when
+// the turn ends.
+func (p *Platform) StartAppendedReaction(rctx any, label string) (stop func()) {
+	emoji := strings.TrimSpace(label)
+	rc, ok := rctx.(replyContext)
+	if !ok || emoji == "" || rc.messageID == "" || rc.conversationId == "" {
+		return func() {}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := p.sendEmotion(ctx, rc, emoji, false); err != nil {
+		slog.Debug("dingtalk: add appended emotion failed", "error", err)
+		return func() {}
+	}
+	return func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := p.sendEmotion(ctx, rc, emoji, true); err != nil {
+			slog.Debug("dingtalk: recall appended emotion failed", "error", err)
+		}
 	}
 }
 

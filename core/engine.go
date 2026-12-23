@@ -482,9 +482,9 @@ type Engine struct {
 	// until the turn ends. Off by default; requires a CLI that understands
 	// the "priority" field on user messages.
 	midTurnAppend bool
-	// midTurnAppendNotify controls the ack message after a successful append.
-	// nil means notify (default); an explicit false silences it.
-	midTurnAppendNotify  *bool
+	// midTurnAppendNotice is the optional ack text sent after a successful
+	// append. Empty means no text notice is sent.
+	midTurnAppendNotice  string
 	backgroundLimit      atomic.Int64
 	backgroundRejections atomic.Uint64
 	dirHistory           *DirHistory
@@ -682,6 +682,42 @@ type queuedMessage struct {
 	sentAtMs                int64  // display-only send time for the sender header; see Message.SentAtMs
 }
 
+// appendedReactionHandle stores the stop function of a platform reaction that
+// marks a mid-turn appended message. The reaction is started asynchronously,
+// so Stop may run before the start function has returned; in that case the
+// stop function is invoked as soon as it arrives.
+type appendedReactionHandle struct {
+	mu      sync.Mutex
+	stop    func()
+	stopped bool
+}
+
+func (h *appendedReactionHandle) setStop(stop func()) {
+	h.mu.Lock()
+	stopped := h.stopped
+	if !stopped {
+		h.stop = stop
+	}
+	h.mu.Unlock()
+	if stopped && stop != nil {
+		stop()
+	}
+}
+
+func (h *appendedReactionHandle) Stop() {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	h.stopped = true
+	stop := h.stop
+	h.stop = nil
+	h.mu.Unlock()
+	if stop != nil {
+		stop()
+	}
+}
+
 // typingStopHandle makes a platform typing indicator's stop function
 // idempotent. Platform stop funcs close a channel and panic on a second call,
 // while /bg may stop typing concurrently with the turn's own cleanup.
@@ -758,6 +794,7 @@ type interactiveState struct {
 	completionDelivered    bool
 	stoppedByUser          bool
 	typingStop             *typingStopHandle // nil when no indicator is running
+	appendedReactions      []*appendedReactionHandle
 	sideText               string
 	silentEmpty            bool // suppress fallback reply for an empty synthetic turn
 	deleteMode             *deleteModeState
@@ -882,9 +919,14 @@ func (s *interactiveState) wrapTypingStop(stop func()) func() {
 	s.mu.Lock()
 	previous := s.typingStop
 	s.typingStop = handle
+	appended := s.appendedReactions
+	s.appendedReactions = nil
 	s.mu.Unlock()
 	if previous != nil {
 		previous.Stop()
+	}
+	for _, h := range appended {
+		h.Stop()
 	}
 	return handle.Stop
 }
@@ -899,8 +941,13 @@ func (s *interactiveState) stopTypingIndicator() {
 	s.mu.Lock()
 	handle := s.typingStop
 	s.typingStop = nil
+	appended := s.appendedReactions
+	s.appendedReactions = nil
 	s.mu.Unlock()
 	handle.Stop()
+	for _, h := range appended {
+		h.Stop()
+	}
 }
 
 // setBackgroundState toggles quiet output for a lane. laneID only changes when
@@ -1890,15 +1937,10 @@ func (e *Engine) SetMidTurnAppend(enabled bool) {
 	e.midTurnAppend = enabled
 }
 
-// SetMidTurnAppendNotify controls whether appending a message to the running
-// turn sends an acknowledgment. nil (the default) notifies; an explicit false
-// silences it.
-func (e *Engine) SetMidTurnAppendNotify(notify *bool) {
-	e.midTurnAppendNotify = notify
-}
-
-func (e *Engine) midTurnAppendNotifies() bool {
-	return e.midTurnAppendNotify == nil || *e.midTurnAppendNotify
+// SetMidTurnAppendNotice sets the optional acknowledgment text sent after a
+// message is appended to the running turn. Empty disables the text notice.
+func (e *Engine) SetMidTurnAppendNotice(text string) {
+	e.midTurnAppendNotice = strings.TrimSpace(text)
 }
 
 // SetBackgroundConfig controls /bg and /fg. maxTasks caps concurrently running
@@ -4687,13 +4729,27 @@ func (e *Engine) appendToRunningTurnLocked(state *interactiveState, p Platform, 
 		Timestamp:      time.Now(),
 	})
 	runMessageAccepted(msg)
+	// A configured notice acknowledges the appended message itself with an
+	// emoji reaction (and a text reply below). Unset means silent append. The
+	// stop function is collected on the state and recalled together with the
+	// typing indicator when the turn ends.
+	if label := e.midTurnAppendNotice; label != "" {
+		if starter, ok := p.(AppendedReactionSender); ok {
+			handle := &appendedReactionHandle{}
+			state.appendedReactions = append(state.appendedReactions, handle)
+			replyCtx := msg.ReplyCtx
+			go func() {
+				handle.setStop(starter.StartAppendedReaction(replyCtx, label))
+			}()
+		}
+	}
 	slog.Info("message appended to running turn",
 		"session", msg.SessionKey,
 		"user", msg.UserName,
 		"msg_id", msg.MessageID,
 	)
-	if e.midTurnAppendNotifies() {
-		e.reply(p, msg.ReplyCtx, e.i18n.T(MsgMidTurnAppended))
+	if e.midTurnAppendNotice != "" {
+		e.reply(p, msg.ReplyCtx, e.midTurnAppendNotice)
 	}
 	return true
 }
