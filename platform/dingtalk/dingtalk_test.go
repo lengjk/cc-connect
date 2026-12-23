@@ -179,14 +179,11 @@ func TestNewConfiguresReactionEmoji(t *testing.T) {
 		t.Fatalf("New() error = %v", err)
 	}
 	p := plat.(*Platform)
-	if p.reactionEmoji != "💭思考中" {
-		t.Fatalf("default reactionEmoji = %q, want %q", p.reactionEmoji, "💭思考中")
+	if p.reactionEmoji != "🤔Thinking" {
+		t.Fatalf("default reactionEmoji = %q, want %q", p.reactionEmoji, "🤔Thinking")
 	}
 	if p.doneEmoji != "" {
 		t.Fatalf("default doneEmoji = %q, want empty", p.doneEmoji)
-	}
-	if p.appendedEmoji != "✍️收到补充" {
-		t.Fatalf("default appendedEmoji = %q, want %q", p.appendedEmoji, "✍️收到补充")
 	}
 
 	plat, err = New(map[string]any{
@@ -194,7 +191,6 @@ func TestNewConfiguresReactionEmoji(t *testing.T) {
 		"client_secret":  "secret",
 		"reaction_emoji": "none",
 		"done_emoji":     "none",
-		"appended_emoji": "none",
 	})
 	if err != nil {
 		t.Fatalf("New() with disabled emoji error = %v", err)
@@ -206,29 +202,21 @@ func TestNewConfiguresReactionEmoji(t *testing.T) {
 	if p.doneEmoji != "" {
 		t.Fatalf("disabled doneEmoji = %q, want empty", p.doneEmoji)
 	}
-	if p.appendedEmoji != "" {
-		t.Fatalf("disabled appendedEmoji = %q, want empty", p.appendedEmoji)
-	}
 
 	plat, err = New(map[string]any{
 		"client_id":      "cid",
 		"client_secret":  "secret",
 		"reaction_emoji": "🧠Working",
 		"done_emoji":     "🥳Done",
-		"appended_emoji": "⏩已追加",
 	})
 	if err != nil {
 		t.Fatalf("New() with custom emoji error = %v", err)
 	}
 	p = plat.(*Platform)
-	if p.reactionEmoji != "🧠Working" || p.doneEmoji != "🥳Done" || p.appendedEmoji != "⏩已追加" {
-		t.Fatalf("emoji config = (%q, %q, %q), want (🧠Working, 🥳Done, ⏩已追加)", p.reactionEmoji, p.doneEmoji, p.appendedEmoji)
+	if p.reactionEmoji != "🧠Working" || p.doneEmoji != "🥳Done" {
+		t.Fatalf("emoji config = (%q, %q), want (🧠Working, 🥳Done)", p.reactionEmoji, p.doneEmoji)
 	}
 }
-
-// ──────────────────────────────────────────────────────────────
-// ReconstructReplyCtx tests
-// ──────────────────────────────────────────────────────────────
 
 func TestReconstructReplyCtx_GroupSharedSession(t *testing.T) {
 	p := &Platform{}
@@ -1818,18 +1806,34 @@ func TestStartTypingAndDoneReaction(t *testing.T) {
 	}
 }
 
-func TestStartAppendedReaction(t *testing.T) {
+func TestStartAppendedReaction_EmptyLabelIsNoop(t *testing.T) {
 	rt := &fakeDingTalkEmotionRT{}
 	p := &Platform{
-		clientID:      "cid",
-		clientSecret:  "secret",
-		robotCode:     "robot-code",
-		appendedEmoji: "✍️收到补充",
-		httpClient:    &http.Client{Transport: rt},
+		clientID:     "cid",
+		clientSecret: "secret",
+		robotCode:    "robot-code",
+		httpClient:   &http.Client{Transport: rt},
 	}
 	rc := replyContext{messageID: "msg-append", conversationId: "conv-1"}
 
-	stop := p.StartAppendedReaction(rc)
+	stop := p.StartAppendedReaction(rc, "  ")
+	stop()
+	if len(rt.calls) != 0 {
+		t.Fatalf("HTTP emotion calls = %d, want 0", len(rt.calls))
+	}
+}
+
+func TestStartAppendedReaction(t *testing.T) {
+	rt := &fakeDingTalkEmotionRT{}
+	p := &Platform{
+		clientID:     "cid",
+		clientSecret: "secret",
+		robotCode:    "robot-code",
+		httpClient:   &http.Client{Transport: rt},
+	}
+	rc := replyContext{messageID: "msg-append", conversationId: "conv-1"}
+
+	stop := p.StartAppendedReaction(rc, "📝 记下啦")
 	if len(rt.calls) != 1 {
 		t.Fatalf("HTTP emotion calls = %d, want 1", len(rt.calls))
 	}
@@ -1840,8 +1844,8 @@ func TestStartAppendedReaction(t *testing.T) {
 	if call.body["openMsgId"] != "msg-append" {
 		t.Errorf("openMsgId = %v, want msg-append", call.body["openMsgId"])
 	}
-	if call.body["emotionName"] != "✍️收到补充" {
-		t.Errorf("emotionName = %v, want ✍️收到补充", call.body["emotionName"])
+	if call.body["emotionName"] != "📝 记下啦" {
+		t.Errorf("emotionName = %v, want 📝 记下啦", call.body["emotionName"])
 	}
 
 	stop()
@@ -1852,8 +1856,8 @@ func TestStartAppendedReaction(t *testing.T) {
 	if recall.path != "/v1.0/robot/emotion/recall" {
 		t.Fatalf("recall path = %q, want /v1.0/robot/emotion/recall", recall.path)
 	}
-	if recall.body["openMsgId"] != "msg-append" || recall.body["emotionName"] != "✍️收到补充" {
-		t.Errorf("recall body = %#v, want msg-append with ✍️收到补充", recall.body)
+	if recall.body["openMsgId"] != "msg-append" || recall.body["emotionName"] != "📝 记下啦" {
+		t.Errorf("recall body = %#v, want msg-append with 📝 记下啦", recall.body)
 	}
 }
 

@@ -23,6 +23,12 @@
 # - "" (empty/not set): Auto-detect from user's first message / 留空自动检测
 # language = "en"
 
+# Mid-turn append notice / 中途追加提示
+# One string used for both the reaction on the appended message and the text
+# reply. Unset: appends stay silent (no reaction, no text).
+# 表情回复和文字提示共用这一句文案；不配置时追加保持静默（不贴表情、不发文字）。
+# midturn_append_notice = "✍️ 收到补充"
+
 # Shell for /shell commands, cron exec, hooks, and webhook exec.
 # /shell 命令、cron exec、hooks 和 webhook exec 使用的 shell。
 # Default / 默认: "sh" (Unix) or "powershell.exe" (Windows)
@@ -1355,12 +1361,11 @@ app_secret = "your-feishu-app-secret"
 # client_secret = "your-dingtalk-client-secret"
 # allow_from = "*"  # Allowed staff IDs / 允许的员工 ID
 # share_session_in_channel = false  # If true, all users in a group share one agent session / 群聊共享会话
-# reaction_emoji = "💭思考中"  # Emotion on incoming messages (default: "💭思考中"); set to "none" to disable
-#                                 # 收到消息时添加的表情回复（默认 "💭思考中"）；设为 "none" 可禁用
+# reaction_emoji = "🤔Thinking"  # Emotion on incoming messages (default: "🤔Thinking"); set to "none" to disable
+#                                 # 收到消息时添加的表情回复（默认 "🤔Thinking"）；设为 "none" 可禁用
 # done_emoji = "none"             # Emotion when agent finishes a reply (e.g. "🥳Done"); set to "none" to disable
 #                                 # Agent 完成回复后添加的表情回复（如 "🥳Done"）；设为 "none" 可禁用
-# appended_emoji = "✍️收到补充"    # Emotion marking a message appended to a running turn (default: "✍️收到补充"); set to "none" to disable
-#                                 # 中途追加到当前任务的消息上添加的表情回复（默认 "✍️收到补充"）；设为 "none" 可禁用
+# Mid-turn append notice uses midturn_append_notice (global or per-project) as both the reaction label and the text reply.
 # Optional official AI card template. Requires Card.Instance.Write and Card.Streaming.Write.
 # 可选的钉钉官方 AI 卡片模板，需开通 Card.Instance.Write 和 Card.Streaming.Write 权限。
 # card_template_id = "02fcf2f4-5e02-4a85-b672-46d1f715543e.schema"

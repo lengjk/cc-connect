@@ -4855,17 +4855,19 @@ func (e *Engine) appendToRunningTurnLocked(state *interactiveState, p Platform, 
 		Timestamp:      time.Now(),
 	})
 	runMessageAccepted(msg)
-	// Platforms with emoji reactions acknowledge the appended message itself,
-	// so the sender can see it was folded into the running turn even when the
-	// text notice is disabled. The stop function is collected on the state and
-	// recalled together with the typing indicator when the turn ends.
-	if starter, ok := p.(AppendedReactionSender); ok {
-		handle := &appendedReactionHandle{}
-		state.appendedReactions = append(state.appendedReactions, handle)
-		replyCtx := msg.ReplyCtx
-		go func() {
-			handle.setStop(starter.StartAppendedReaction(replyCtx))
-		}()
+	// A configured notice acknowledges the appended message itself with an
+	// emoji reaction (and a text reply below). Unset means silent append. The
+	// stop function is collected on the state and recalled together with the
+	// typing indicator when the turn ends.
+	if label := e.midTurnAppendNotice; label != "" {
+		if starter, ok := p.(AppendedReactionSender); ok {
+			handle := &appendedReactionHandle{}
+			state.appendedReactions = append(state.appendedReactions, handle)
+			replyCtx := msg.ReplyCtx
+			go func() {
+				handle.setStop(starter.StartAppendedReaction(replyCtx, label))
+			}()
+		}
 	}
 	slog.Info("message appended to running turn",
 		"session", msg.SessionKey,

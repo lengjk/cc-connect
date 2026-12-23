@@ -304,10 +304,10 @@ type TypingIndicatorDone interface {
 // AppendedReactionSender is an optional interface for platforms that can mark
 // an inbound message with an emoji reaction after it was appended to a running
 // turn, so the sender can tell the message was folded into the current turn
-// instead of queued for later. The returned stop function removes the reaction
-// once the turn ends.
+// instead of queued for later. label is the configured notice text. The
+// returned stop function removes the reaction once the turn ends.
 type AppendedReactionSender interface {
-	StartAppendedReaction(replyCtx any) (stop func())
+	StartAppendedReaction(replyCtx any, label string) (stop func())
 }
 
 // AtMentionSender is an optional interface for platforms that support @mention in
