@@ -24,9 +24,9 @@
 # language = "en"
 
 # Mid-turn append notice / 中途追加提示
-# One string used for both the reaction on the appended message and the text
-# reply. Unset: appends stay silent (no reaction, no text).
-# 表情回复和文字提示共用这一句文案；不配置时追加保持静默（不贴表情、不发文字）。
+# Reaction label added to a message appended to the running turn, recalled when
+# the turn ends. Unset: appends stay silent (no reaction, no text reply).
+# 中途追加到当前任务的消息上贴的表情文案，回合结束时撤回；不配置时追加保持静默（不贴表情也不发文字）。
 # midturn_append_notice = "✍️ 收到补充"
 
 # Shell for /shell commands, cron exec, hooks, and webhook exec.
@@ -1365,7 +1365,7 @@ app_secret = "your-feishu-app-secret"
 #                                 # 收到消息时添加的表情回复（默认 "🤔Thinking"）；设为 "none" 可禁用
 # done_emoji = "none"             # Emotion when agent finishes a reply (e.g. "🥳Done"); set to "none" to disable
 #                                 # Agent 完成回复后添加的表情回复（如 "🥳Done"）；设为 "none" 可禁用
-# Mid-turn append notice uses midturn_append_notice (global or per-project) as both the reaction label and the text reply.
+# Mid-turn append notice uses midturn_append_notice (global or per-project) as the reaction label on the appended message.
 # Optional official AI card template. Requires Card.Instance.Write and Card.Streaming.Write.
 # 可选的钉钉官方 AI 卡片模板，需开通 Card.Instance.Write 和 Card.Streaming.Write 权限。
 # card_template_id = "02fcf2f4-5e02-4a85-b672-46d1f715543e.schema"

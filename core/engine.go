@@ -482,8 +482,8 @@ type Engine struct {
 	// until the turn ends. Off by default; requires a CLI that understands
 	// the "priority" field on user messages.
 	midTurnAppend bool
-	// midTurnAppendNotice is the optional ack text sent after a successful
-	// append. Empty means no text notice is sent.
+	// midTurnAppendNotice is the optional reaction label added to a message
+	// appended to the running turn. Empty means no reaction is added.
 	midTurnAppendNotice string
 	// dropEmptyMessages discards messages with no text and no attachments
 	// (e.g. a bare @ mention). nil means drop (default); an explicit false
@@ -1959,8 +1959,8 @@ func (e *Engine) SetMidTurnAppend(enabled bool) {
 	e.midTurnAppend = enabled
 }
 
-// SetMidTurnAppendNotice sets the optional acknowledgment text sent after a
-// message is appended to the running turn. Empty disables the text notice.
+// SetMidTurnAppendNotice sets the optional reaction label added to a message
+// appended to the running turn. Empty disables the reaction.
 func (e *Engine) SetMidTurnAppendNotice(text string) {
 	e.midTurnAppendNotice = strings.TrimSpace(text)
 }
@@ -4855,10 +4855,9 @@ func (e *Engine) appendToRunningTurnLocked(state *interactiveState, p Platform, 
 		Timestamp:      time.Now(),
 	})
 	runMessageAccepted(msg)
-	// A configured notice acknowledges the appended message itself with an
-	// emoji reaction (and a text reply below). Unset means silent append. The
-	// stop function is collected on the state and recalled together with the
-	// typing indicator when the turn ends.
+	// A configured notice marks the appended message with an emoji reaction.
+	// Unset means silent append. The stop function is collected on the state
+	// and recalled together with the typing indicator when the turn ends.
 	if label := e.midTurnAppendNotice; label != "" {
 		if starter, ok := p.(AppendedReactionSender); ok {
 			handle := &appendedReactionHandle{}
@@ -4874,9 +4873,6 @@ func (e *Engine) appendToRunningTurnLocked(state *interactiveState, p Platform, 
 		"user", msg.UserName,
 		"msg_id", msg.MessageID,
 	)
-	if e.midTurnAppendNotice != "" {
-		e.reply(p, msg.ReplyCtx, e.midTurnAppendNotice)
-	}
 	return true
 }
 

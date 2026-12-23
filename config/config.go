@@ -156,8 +156,9 @@ type Config struct {
 	// of queueing it until the turn ends. A project-level value overrides this.
 	// Default false.
 	MidTurnAppend *bool `toml:"midturn_append,omitempty"`
-	// MidTurnAppendNotice is the ack text sent after a mid-turn append. Empty
-	// means no text notice is sent. A project-level value overrides this.
+	// MidTurnAppendNotice is the reaction label added to a message appended
+	// mid-turn. Empty means no reaction is added. A project-level value
+	// overrides this.
 	MidTurnAppendNotice string `toml:"midturn_append_notice,omitempty"`
 	// DropEmptyMessages discards messages with no text and no attachments
 	// (e.g. a bare @ mention). Default true. When false, such a message is
@@ -623,8 +624,8 @@ type ProjectConfig struct {
 	// running turn instead of waiting for it to finish. Requires an agent that
 	// supports mid-turn sends (Claude Code does). Default false.
 	MidTurnAppend *bool `toml:"midturn_append,omitempty"`
-	// MidTurnAppendNotice is the ack text sent after a mid-turn append for this
-	// project. Empty means no text notice is sent.
+	// MidTurnAppendNotice is the reaction label added to a message appended
+	// mid-turn for this project. Empty means no reaction is added.
 	MidTurnAppendNotice string `toml:"midturn_append_notice,omitempty"`
 	// DropEmptyMessages discards messages with no text and no attachments
 	// (e.g. a bare @ mention). Default true; false keeps them and sends a
