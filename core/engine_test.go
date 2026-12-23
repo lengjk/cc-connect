@@ -19875,8 +19875,8 @@ func TestMidTurnAppend_CustomNotice(t *testing.T) {
 	if ok := e.queueMessageForBusySession(p, msg, key); !ok {
 		t.Fatal("expected the message to be handled")
 	}
-	if sent := p.getSent(); len(sent) != 1 || sent[0] != "✍️ 收到啦" {
-		t.Fatalf("sent = %v, want custom notice", sent)
+	if sent := p.getSent(); len(sent) != 0 {
+		t.Fatalf("sent = %v, want reaction only (no text reply)", sent)
 	}
 	select {
 	case got := <-p.reactions:

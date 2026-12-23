@@ -257,9 +257,9 @@ func resolveMidTurnAppend(proj *config.ProjectConfig, global *bool) bool {
 	return false
 }
 
-// resolveMidTurnAppendNotice returns the effective ack text. A non-empty
-// project-level value overrides the process-wide default; empty means no text
-// notice is sent.
+// resolveMidTurnAppendNotice returns the effective reaction label. A non-empty
+// project-level value overrides the process-wide default; empty means no
+// reaction is added.
 func resolveMidTurnAppendNotice(proj *config.ProjectConfig, global string) string {
 	if proj != nil && strings.TrimSpace(proj.MidTurnAppendNotice) != "" {
 		return strings.TrimSpace(proj.MidTurnAppendNotice)
