@@ -60,7 +60,7 @@ type repliedTextContent struct {
 const maxQuotedMessageRunes = 4000
 
 const (
-	defaultReactionEmoji        = "💭思考中"
+	defaultReactionEmoji        = "🤔Thinking"
 	customTextEmotionID         = "2659900"
 	customTextEmotionBackground = "im_bg_1"
 	cardTitleMaxRunes           = 20

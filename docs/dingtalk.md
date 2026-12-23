@@ -74,7 +74,7 @@ type = "dingtalk"
 [projects.platforms.options]
 client_id = "dingxxxxxxxxxxxxxxx"
 client_secret = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-reaction_emoji = "💭思考中"  # 可选：收到消息时贴的表情；设为 "none" 禁用
+reaction_emoji = "🤔Thinking"  # 可选：收到消息时贴的表情；设为 "none" 禁用
 done_emoji = "none"            # 可选：完成回复后贴的表情，例如 "🥳Done"；设为 "none" 禁用
 ```
 
@@ -84,7 +84,7 @@ done_emoji = "none"            # 可选：完成回复后贴的表情，例如 "
 
 | 配置项 | 默认值 | 说明 |
 |--------|--------|------|
-| `reaction_emoji` | `💭思考中` | 收到用户消息并开始处理时添加，处理结束后会撤回；设为 `none` 可禁用 |
+| `reaction_emoji` | `🤔Thinking` | 收到用户消息并开始处理时添加，处理结束后会撤回；设为 `none` 可禁用 |
 | `done_emoji` | `none` | Agent 完成回复后添加，例如 `🥳Done`；设为 `none` 或不配置则禁用 |
 
 中途追加提示由 `midturn_append_notice`（顶层或项目级）配置，表情和文字共用同一句文案：不配置时静默追加（不贴表情也不发文字）；配置后两者的文案都用配置值，回合结束时表情自动撤回。
